@@ -201,7 +201,7 @@ public:
             _wasMoving = true;
             _idleSettleStartMs = 0;
 
-                       float* cur_mpos = get_mpos();
+            float* cur_mpos = get_mpos();
             if (_pcntX) {
                 float errX = std::fabs(cur_mpos[X_AXIS] - getScaleMmX());
                 if (errX > (_followingErrMm + _backlashX)) {
@@ -213,7 +213,8 @@ public:
                 if (errZ > (_followingErrMm + _backlashZ)) {
                     send_alarm(ExecAlarm::HardStop);
                 }
-                        } else if (state_is(State::Idle)) {
+            }
+        } else if (state_is(State::Idle)) {
             if (_wasMoving) {
                 if (_idleSettleStartMs == 0) {
                     _idleSettleStartMs = now;
@@ -223,8 +224,8 @@ public:
                 }
             } else {
                 syncMachineToScales();
-                   }
             }
+        }
 #endif
     }
 
@@ -283,13 +284,12 @@ public:
                          << ") Z=" << String(getScaleMmZ(), 3).c_str() << "mm (BL=" << String(_backlashZ, 3).c_str() << ")");
 #endif
         return Error::Ok;
-    }
-};
+    }};
 
-ModuleFactory::InstanceBuilder<DroScales> dro_module __attribute__((init_priority(110))) ("dro_scales");
+ConfigurableModuleFactory::InstanceBuilder<DroScales> dro_module __attribute__((init_priority(110))) ("dro_scales");
 
 UserCommand dro_cal_cmd(nullptr, "DRO/CalibrateBacklash", [](const char* v, AuthenticationLevel a, Channel& o) {
-    for (auto const& m : Modules()) {
+    for (auto const& m : ConfigurableModules()) {
         if (strcmp(m->name(), "dro_scales") == 0) {
             return static_cast<DroScales*>(m)->calibrateBacklash(v, a, o);
         }
@@ -298,7 +298,7 @@ UserCommand dro_cal_cmd(nullptr, "DRO/CalibrateBacklash", [](const char* v, Auth
 });
 
 UserCommand dro_stat_cmd(nullptr, "DRO/Status", [](const char* v, AuthenticationLevel a, Channel& o) {
-    for (auto const& m : Modules()) {
+    for (auto const& m : ConfigurableModules()) {
         if (strcmp(m->name(), "dro_scales") == 0) {
             return static_cast<DroScales*>(m)->reportDroStatus(v, a, o);
         }
