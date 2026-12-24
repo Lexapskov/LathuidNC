@@ -382,4 +382,3 @@ void dro_poll() {
         s_dro->poll();
     }
 }
-}
