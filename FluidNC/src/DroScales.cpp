@@ -140,32 +140,29 @@ private:
     }
 
     void syncMachineToScales() {
-        auto axes = config->_axes;
-        if (!axes) return;
+        if (!config->_axes) return;
         float pos[MAX_N_AXIS];
-        get_motor_steps(motor_steps);
-        for (size_t i = 0; i < Axes::_numberAxis; i++) {
-            pos[i] = steps_to_mpos(motor_steps[i], i);
-        }
+        steps_t cur_steps[MAX_N_AXIS];
+        get_steps(cur_steps);
+        steps_to_mpos(pos, cur_steps);
 #if defined(ESP32)
         if (_pcntX) pos[X_AXIS] = getScaleMmX();
         if (_pcntZ && Axes::_numberAxis > Z_AXIS) pos[Z_AXIS] = getScaleMmZ();
 #endif
-        int32_t newSteps[MAX_N_AXIS];
-        for (size_t i = 0; i < Axes::_numberAxis; i++) {
-            newSteps[i] = mpos_to_steps(pos[i], i);
-        }
-        if (newSteps[X_AXIS] != _lastSyncedStepsX || (Axes::_numberAxis > Z_AXIS && newSteps[Z_AXIS] != _lastSyncedStepsZ)) {
-            set_motor_steps(newSteps);
+        int32_t sx = motor_pos_to_steps(pos[X_AXIS], X_AXIS);
+        int32_t sz = (Axes::_numberAxis > Z_AXIS) ? motor_pos_to_steps(pos[Z_AXIS], Z_AXIS) : 0;
+        if (sx != _lastSyncedStepsX || sz != _lastSyncedStepsZ) {
+            set_motor_pos(pos, Axes::_numberAxis);
             plan_sync_position();
             gc_sync_position();
-            _lastSyncedStepsX = newSteps[X_AXIS];
-            if (Axes::_numberAxis > Z_AXIS) _lastSyncedStepsZ = newSteps[Z_AXIS];
+            _lastSyncedStepsX = sx;
+            _lastSyncedStepsZ = sz;
         }
     }
 
+
 public:
-    DroScales() : ConfigurableModule("dro_scales"), Module("dro_scales") {}
+    DroScales(const char* name) : ConfigurableModule(name), Module(name) {}
 
     void group(Configuration::HandlerBase& handler) override {
         handler.item("x_a_pin", _xAPin);
@@ -204,24 +201,19 @@ public:
             _wasMoving = true;
             _idleSettleStartMs = 0;
 
-            get_motor_steps(motor_steps);
+                       float* cur_mpos = get_mpos();
             if (_pcntX) {
-                float cmdX = steps_to_mpos(motor_steps[X_AXIS], X_AXIS);
-                float errX = std::fabs(cmdX - getScaleMmX());
+                float errX = std::fabs(cur_mpos[X_AXIS] - getScaleMmX());
                 if (errX > (_followingErrMm + _backlashX)) {
-                    log_error("DRO X following error: " << errX << " mm");
                     send_alarm(ExecAlarm::HardStop);
                 }
             }
             if (_pcntZ && Axes::_numberAxis > Z_AXIS) {
-                float cmdZ = steps_to_mpos(motor_steps[Z_AXIS], Z_AXIS);
-                float errZ = std::fabs(cmdZ - getScaleMmZ());
+                float errZ = std::fabs(cur_mpos[Z_AXIS] - getScaleMmZ());
                 if (errZ > (_followingErrMm + _backlashZ)) {
-                    log_error("DRO Z following error: " << errZ << " mm");
                     send_alarm(ExecAlarm::HardStop);
                 }
-            }
-        } else if (state_is(State::Idle)) {
+                        } else if (state_is(State::Idle)) {
             if (_wasMoving) {
                 if (_idleSettleStartMs == 0) {
                     _idleSettleStartMs = now;
@@ -231,8 +223,8 @@ public:
                 }
             } else {
                 syncMachineToScales();
+                   }
             }
-        }
 #endif
     }
 
@@ -296,7 +288,7 @@ public:
 
 ModuleFactory::InstanceBuilder<DroScales> dro_module __attribute__((init_priority(110))) ("dro_scales");
 
-UserCommand dro_cal_cmd("DRO/CalibrateBacklash", [](const char* v, AuthenticationLevel a, Channel& o) {
+UserCommand dro_cal_cmd(nullptr, "DRO/CalibrateBacklash", [](const char* v, AuthenticationLevel a, Channel& o) {
     for (auto const& m : Modules()) {
         if (strcmp(m->name(), "dro_scales") == 0) {
             return static_cast<DroScales*>(m)->calibrateBacklash(v, a, o);
@@ -305,7 +297,7 @@ UserCommand dro_cal_cmd("DRO/CalibrateBacklash", [](const char* v, Authenticatio
     return Error::Ok;
 });
 
-UserCommand dro_stat_cmd("DRO/Status", [](const char* v, AuthenticationLevel a, Channel& o) {
+UserCommand dro_stat_cmd(nullptr, "DRO/Status", [](const char* v, AuthenticationLevel a, Channel& o) {
     for (auto const& m : Modules()) {
         if (strcmp(m->name(), "dro_scales") == 0) {
             return static_cast<DroScales*>(m)->reportDroStatus(v, a, o);
