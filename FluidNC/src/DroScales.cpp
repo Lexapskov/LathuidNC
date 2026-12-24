@@ -141,25 +141,24 @@ private:
 
     void syncMachineToScales() {
         if (!config->_axes) return;
-        float pos[MAX_N_AXIS];
         steps_t cur_steps[MAX_N_AXIS];
         get_steps(cur_steps);
+        float pos[MAX_N_AXIS];
         steps_to_mpos(pos, cur_steps);
 #if defined(ESP32)
         if (_pcntX) pos[X_AXIS] = getScaleMmX();
         if (_pcntZ && Axes::_numberAxis > Z_AXIS) pos[Z_AXIS] = getScaleMmZ();
 #endif
-        int32_t sx = motor_pos_to_steps(pos[X_AXIS], X_AXIS);
-        int32_t sz = (Axes::_numberAxis > Z_AXIS) ? motor_pos_to_steps(pos[Z_AXIS], Z_AXIS) : 0;
-        if (sx != _lastSyncedStepsX || sz != _lastSyncedStepsZ) {
-            set_motor_pos(pos, Axes::_numberAxis);
+        steps_t new_steps[MAX_N_AXIS];
+        mpos_to_steps(new_steps, pos);
+        if (new_steps[X_AXIS] != _lastSyncedStepsX || (Axes::_numberAxis > Z_AXIS && new_steps[Z_AXIS] != _lastSyncedStepsZ)) {
+            set_steps(new_steps);
             plan_sync_position();
             gc_sync_position();
-            _lastSyncedStepsX = sx;
-            _lastSyncedStepsZ = sz;
+            _lastSyncedStepsX = new_steps[X_AXIS];
+            if (Axes::_numberAxis > Z_AXIS) _lastSyncedStepsZ = new_steps[Z_AXIS];
         }
     }
-
 
 public:
     DroScales(const char* name) : ConfigurableModule(name), Module(name) {}
