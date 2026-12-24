@@ -117,8 +117,8 @@ private:
 #endif
     }
 
-    float getScaleMmX() const { return (_accTicksX * 0.5f) * _xRes; }
-    float getScaleMmZ() const { return (_accTicksZ * 0.5f) * _zRes; }
+    float getScaleMmX() const { return _accTicksX * _xRes; }
+    float getScaleMmZ() const { return _accTicksZ * _zRes; }
 
     void loadBacklashNvs() {
 #if defined(ESP32)
