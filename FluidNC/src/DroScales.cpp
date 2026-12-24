@@ -306,7 +306,7 @@ static Error cmd_dro_status(const char* v, AuthenticationLevel a, Channel& o) {
     return Error::Ok;
 }
 
-UserCommand dro_cal_cmd(nullptr, "DRO/CalibrateBacklash", cmd_calibrate_backlash);
-UserCommand dro_stat_cmd(nullptr, "DRO/Status", cmd_dro_status);
+UserCommand dro_cal_cmd(nullptr, "DRO/CalibrateBacklash", cmd_calibrate_backlash, nullptr);
+UserCommand dro_stat_cmd(nullptr, "DRO/Status", cmd_dro_status, nullptr);
 
 } // namespace
