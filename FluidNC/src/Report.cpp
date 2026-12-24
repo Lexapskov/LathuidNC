@@ -610,7 +610,7 @@ void report_realtime_status(Channel& channel) {
     if (Channel* jc = Job::channel()) {
         msg << "|" << jc->_progress;
     }
-    for (auto const& module : ConfigurableModules()) {
+    for (auto const& module : Modules()) {
         module->status_report(msg);
     }
 #ifdef DEBUG_STEPPER_ISR
