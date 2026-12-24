@@ -17,6 +17,9 @@
 
 namespace {
 
+class DroScales;
+static DroScales* s_dro = nullptr;
+
 class DroScales : public ConfigurableModule, public Module {
 private:
     Pin _xAPin;
@@ -287,8 +290,6 @@ public:
 #endif
         return Error::Ok;
     }};
-
-static DroScales* s_dro = nullptr;
 
 class DroPoller : public Module {
 public:
