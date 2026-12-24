@@ -149,14 +149,17 @@ private:
         if (_pcntX) pos[X_AXIS] = getScaleMmX();
         if (_pcntZ && Axes::_numberAxis > Z_AXIS) pos[Z_AXIS] = getScaleMmZ();
 #endif
-        steps_t new_steps[MAX_N_AXIS];
-        mpos_to_steps(new_steps, pos);
-        if (new_steps[X_AXIS] != _lastSyncedStepsX || (Axes::_numberAxis > Z_AXIS && new_steps[Z_AXIS] != _lastSyncedStepsZ)) {
-            set_steps(new_steps);
+        steps_t sx = motor_pos_to_steps(pos[X_AXIS], X_AXIS);
+        steps_t sz = (Axes::_numberAxis > Z_AXIS) ? motor_pos_to_steps(pos[Z_AXIS], Z_AXIS) : 0;
+        if (sx != _lastSyncedStepsX || sz != _lastSyncedStepsZ) {
+            set_steps(X_AXIS, sx);
+            if (Axes::_numberAxis > Z_AXIS) {
+                set_steps(Z_AXIS, sz);
+            }
             plan_sync_position();
             gc_sync_position();
-            _lastSyncedStepsX = new_steps[X_AXIS];
-            if (Axes::_numberAxis > Z_AXIS) _lastSyncedStepsZ = new_steps[Z_AXIS];
+            _lastSyncedStepsX = sx;
+            _lastSyncedStepsZ = sz;
         }
     }
 
