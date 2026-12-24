@@ -114,8 +114,8 @@ private:
 #endif
     }
 
-    float getScaleMmX() const { return (_accTicksX * 0.25f) * _xRes; }
-    float getScaleMmZ() const { return (_accTicksZ * 0.25f) * _zRes; }
+    float getScaleMmX() const { return (_accTicksX * 0.5f) * _xRes; }
+    float getScaleMmZ() const { return (_accTicksZ * 0.5f) * _zRes; }
 
     void loadBacklashNvs() {
 #if defined(ESP32)
@@ -164,7 +164,7 @@ private:
     }
 
 public:
-    DroScales(const char* name) : ConfigurableModule(name), Module(name) {}
+    DroScales(const char* name) : ConfigurableModule(name), Module(name) { s_dro = this; }
 
     void group(Configuration::HandlerBase& handler) override {
         handler.item("x_a_pin", _xAPin);
@@ -288,7 +288,22 @@ public:
         return Error::Ok;
     }};
 
+static DroScales* s_dro = nullptr;
+
+class DroPoller : public Module {
+public:
+    DroPoller(const char* name) : Module(name) {}
+    void poll() override {
+        if (s_dro) s_dro->poll();
+    }
+    void status_report(Channel& out) override {
+        if (s_dro) s_dro->status_report(out);
+    }
+};
+
 ConfigurableModuleFactory::InstanceBuilder<DroScales> dro_module __attribute__((init_priority(110))) ("dro_scales");
+ModuleFactory::InstanceBuilder<DroPoller> dro_poller __attribute__((init_priority(111))) ("dro_poller");
+
 
 static Error cmd_calibrate_backlash(const char* v, AuthenticationLevel a, Channel& o) {
     for (auto const& m : ConfigurableModules()) {
