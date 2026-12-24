@@ -288,22 +288,25 @@ public:
 
 ConfigurableModuleFactory::InstanceBuilder<DroScales> dro_module __attribute__((init_priority(110))) ("dro_scales");
 
-UserCommand dro_cal_cmd(nullptr, "DRO/CalibrateBacklash", [](const char* v, AuthenticationLevel a, Channel& o) {
+static Error cmd_calibrate_backlash(const char* v, AuthenticationLevel a, Channel& o) {
     for (auto const& m : ConfigurableModules()) {
         if (strcmp(m->name(), "dro_scales") == 0) {
             return static_cast<DroScales*>(m)->calibrateBacklash(v, a, o);
         }
     }
     return Error::Ok;
-});
+}
 
-UserCommand dro_stat_cmd(nullptr, "DRO/Status", [](const char* v, AuthenticationLevel a, Channel& o) {
+static Error cmd_dro_status(const char* v, AuthenticationLevel a, Channel& o) {
     for (auto const& m : ConfigurableModules()) {
         if (strcmp(m->name(), "dro_scales") == 0) {
             return static_cast<DroScales*>(m)->reportDroStatus(v, a, o);
         }
     }
     return Error::Ok;
-});
+}
+
+UserCommand dro_cal_cmd(nullptr, "DRO/CalibrateBacklash", cmd_calibrate_backlash);
+UserCommand dro_stat_cmd(nullptr, "DRO/Status", cmd_dro_status);
 
 } // namespace
