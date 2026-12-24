@@ -376,3 +376,10 @@ void dro_report_status(LogStream& msg) {
         s_dro->status_report_stream(msg);
     }
 }
+
+void dro_poll() {
+    if (s_dro) {
+        s_dro->poll();
+    }
+}
+}

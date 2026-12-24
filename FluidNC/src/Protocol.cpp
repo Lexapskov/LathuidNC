@@ -1,4 +1,4 @@
-// Copyright (c) 2011-2016 Sungeun K. Jeon for Gnea Research LLC
+﻿// Copyright (c) 2011-2016 Sungeun K. Jeon for Gnea Research LLC
 // Copyright (c) 2009-2011 Simen Svale Skogsrud
 // Copyright (c) 2018 -	Bart Dring
 // Use of this source code is governed by a GPLv3 license that can be found in the LICENSE file.
@@ -652,6 +652,8 @@ void protocol_auto_cycle_start() {
 // NOTE: The sys_rt_exec_state.bit variable flags are set by any process, step or serial interrupts, pinouts,
 // limit switches, or the main program.
 void protocol_execute_realtime() {
+    extern void dro_poll();
+    dro_poll();
     protocol_exec_rt_system();
     if (sys.suspend().value) {
         protocol_exec_rt_suspend();
