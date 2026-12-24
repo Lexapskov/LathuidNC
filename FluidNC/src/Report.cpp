@@ -521,14 +521,12 @@ void report_realtime_status(Channel& channel) {
         if (cur_block != NULL) {
             uint32_t ln = cur_block->line_number;
             if (ln > 0) {
-                  if (Channel* jc = Job::channel()) {
+    if (Channel* jc = Job::channel()) {
         msg << "|" << jc->_progress;
     }
-
     for (auto const& module : ConfigurableModules()) {
         module->status_report(msg);
     }
-
 #ifdef DEBUG_STEPPER_ISR
     msg << "|ISRs:" << Stepper::isr_count;
 #endif
@@ -536,8 +534,8 @@ void report_realtime_status(Channel& channel) {
     msg << "|Heap:" << xPortGetFreeHeapSize();
 #endif
     msg << ">";
+    // The destructor sends the line when msg goes out of scope
 
-                msg << "|Ln:" << ln;
             }
         }
     }
