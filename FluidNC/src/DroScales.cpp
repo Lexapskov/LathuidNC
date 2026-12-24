@@ -41,6 +41,7 @@ private:
     uint32_t _lastPollMs = 0;
     uint32_t _idleSettleStartMs = 0;
     bool _wasMoving = false;
+    if (_calibrating) return;
     int64_t _accTicksX = 0;
     int64_t _accTicksZ = 0;
 
@@ -248,35 +249,64 @@ public:
             log_error("Machine must be Idle for backlash calibration");
             return Error::IdleError;
         }
-        auto runAxisTest = [&](axis_t axis, float& outBacklash, bool hasScale, auto getScaleFn) {
-            if (!hasScale) return;
+        _calibrating = true;
+
+        auto moveAndWait = [&](char axisChar, float distMm) {
             char cmd[64];
-            snprintf(cmd, sizeof(cmd), "G91 G1 %c1.5 F150", axis == X_AXIS ? 'X' : 'Z');
+            snprintf(cmd, sizeof(cmd), "G91 G1 %c%.3f F180", axisChar, distMm);
             execute_line(cmd, out, auth_level, false);
-            protocol_buffer_synchronize();
-            delay(150);
+            uint32_t t0 = millis();
+            while (!state_is(State::Idle) && (millis() - t0 < 5000)) {
+                protocol_execute_realtime();
+                delay(10);
+            }
+            delay(250);
             readCounters();
-            float startPos = getScaleFn();
-
-            snprintf(cmd, sizeof(cmd), "G91 G1 %c-1.5 F150", axis == X_AXIS ? 'X' : 'Z');
-            execute_line(cmd, out, auth_level, false);
-            protocol_buffer_synchronize();
-            delay(150);
-            readCounters();
-            float endPos = getScaleFn();
-
-            execute_line("G90", out, auth_level, false);
-            float actualMove = std::fabs(endPos - startPos);
-            float bl = 1.500f - actualMove;
-            outBacklash = (bl > 0.0f && bl < 1.0f) ? bl : 0.0f;
         };
 
-        runAxisTest(Z_AXIS, _backlashZ, _pcntZ != nullptr, [&]() { return getScaleMmZ(); });
-        runAxisTest(X_AXIS, _backlashX, _pcntX != nullptr, [&]() { return getScaleMmX(); });
+        auto runAxisTest = [&](char axisChar, float& outBacklash, bool hasScale, auto getScaleFn) {
+            if (!hasScale) return;
+            // Предварительный ход +1.0 мм для выборки начального зазора
+            moveAndWait(axisChar, 1.0f);
+
+            float sumBl = 0.0f;
+            int validSamples = 0;
+            const float stroke = 2.0f;
+
+            for (int i = 0; i < 3; i++) {
+                float p0 = getScaleFn();
+                moveAndWait(axisChar, -stroke);
+                float p1 = getScaleFn();
+                float blNeg = stroke - std::fabs(p1 - p0);
+                if (blNeg >= 0.0f && blNeg < 1.5f) {
+                    sumBl += blNeg;
+                    validSamples++;
+                }
+
+                moveAndWait(axisChar, stroke);
+                float p2 = getScaleFn();
+                float blPos = stroke - std::fabs(p2 - p1);
+                if (blPos >= 0.0f && blPos < 1.5f) {
+                    sumBl += blPos;
+                    validSamples++;
+                }
+            }
+
+            // Возврат в исходную точку (-1.0 мм)
+            moveAndWait(axisChar, -1.0f);
+            execute_line("G90", out, auth_level, false);
+
+            outBacklash = (validSamples > 0) ? (sumBl / validSamples) : 0.0f;
+        };
+
+        runAxisTest('Z', _backlashZ, _pcntZ != nullptr, [&]() { return getScaleMmZ(); });
+        runAxisTest('X', _backlashX, _pcntX != nullptr, [&]() { return getScaleMmX(); });
+
+        _calibrating = false;
         saveBacklashNvs();
         syncMachineToScales();
 
-        log_info_to(out, "Backlash calibrated & saved -> X: " << String(_backlashX, 3).c_str()
+        log_info_to(out, "Backlash (3x avg) -> X: " << String(_backlashX, 3).c_str()
                          << " mm, Z: " << String(_backlashZ, 3).c_str() << " mm");
 #endif
         return Error::Ok;
