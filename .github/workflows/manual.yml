@@ -54,7 +54,7 @@ jobs:
       run: |
         python build-release.py
         cp .pio/build/wifi_s3/firmware.bin release/esp32s3-wifi-firmware.bin || true
-        cp .pio/build/wifi_s3_octalpsram/firmware.bin release/esp32s3-wifi-octalpsram-firmware.bin || true
+        find .pio/build -name "firmware.bin" -path "*octal*" -exec cp {} release/esp32s3-wifi-octalpsram-firmware.bin \;
     - name: Create release
       uses: softprops/action-gh-release@v1
       with:
