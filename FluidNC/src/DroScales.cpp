@@ -329,9 +329,6 @@ public:
     void poll() override {
         if (s_dro) s_dro->poll();
     }
-    void status_report(Channel& out) override {
-        if (s_dro) s_dro->status_report(out);
-    }
 };
 
 ConfigurableModuleFactory::InstanceBuilder<DroScales> dro_module __attribute__((init_priority(110))) ("dro_scales");
