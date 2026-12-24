@@ -621,6 +621,7 @@ void report_realtime_status(Channel& channel) {
 #endif
     msg << ">";
     // The destructor sends the line when msg goes out of scope
+}
 
 void hex_msg(uint8_t* buf, const char* prefix, size_t len) {
     char report[200];
