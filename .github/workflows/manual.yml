@@ -51,7 +51,10 @@ jobs:
         git config user.name "Mitch Bradley"
         git tag "${{ github.event.inputs.tag }}" -a -m "Release test"
     - name: Build
-      run: python build-release.py
+      run: |
+        python build-release.py
+        cp .pio/build/wifi_s3/firmware.bin release/esp32s3-wifi-firmware.bin || true
+        cp .pio/build/wifi_s3_octalpsram/firmware.bin release/esp32s3-wifi-octalpsram-firmware.bin || true
     - name: Create release
       uses: softprops/action-gh-release@v1
       with:
@@ -59,4 +62,5 @@ jobs:
         files: |
           release/*.zip
           release/*.elf
+          release/*.bin
         draft: False
