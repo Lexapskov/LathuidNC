@@ -38,12 +38,12 @@ private:
     uint32_t _lastPollMs = 0;
     uint32_t _idleSettleStartMs = 0;
     bool _wasMoving = false;
+    int64_t _accTicksX = 0;
+    int64_t _accTicksZ = 0;
 
 #if defined(ESP32)
     pcnt_unit_handle_t _pcntX = nullptr;
     pcnt_unit_handle_t _pcntZ = nullptr;
-    int64_t _accTicksX = 0;
-    int64_t _accTicksZ = 0;
     int _prevCountX = 0;
     int _prevCountZ = 0;
 
