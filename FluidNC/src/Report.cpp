@@ -521,6 +521,22 @@ void report_realtime_status(Channel& channel) {
         if (cur_block != NULL) {
             uint32_t ln = cur_block->line_number;
             if (ln > 0) {
+                  if (Channel* jc = Job::channel()) {
+        msg << "|" << jc->_progress;
+    }
+
+    for (auto const& module : ConfigurableModules()) {
+        module->status_report(msg);
+    }
+
+#ifdef DEBUG_STEPPER_ISR
+    msg << "|ISRs:" << Stepper::isr_count;
+#endif
+#ifdef DEBUG_REPORT_HEAP
+    msg << "|Heap:" << xPortGetFreeHeapSize();
+#endif
+    msg << ">";
+
                 msg << "|Ln:" << ln;
             }
         }
