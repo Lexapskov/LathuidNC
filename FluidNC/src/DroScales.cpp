@@ -41,9 +41,10 @@ private:
     uint32_t _lastPollMs = 0;
     uint32_t _idleSettleStartMs = 0;
     bool _wasMoving = false;
-    if (_calibrating) return;
+    bool _calibrating = false; // <-- Исправлено: объявление флага вместо if
     int64_t _accTicksX = 0;
     int64_t _accTicksZ = 0;
+
 
 #if defined(ESP32)
     pcnt_unit_handle_t _pcntX = nullptr;
@@ -196,6 +197,7 @@ public:
     void poll() override {
 #if defined(ESP32)
         if (!_pcntX && !_pcntZ) return;
+        if (_calibrating) return; // <-- Перенесено сюда: блокируем фоновую синхронизацию и HardStop на время автотеста
 
         uint32_t now = millis();
         if (now - _lastPollMs < 40) return;
