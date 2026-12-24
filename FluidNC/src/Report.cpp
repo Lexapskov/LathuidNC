@@ -1,4 +1,4 @@
-// Copyright (c) 2012-2016 Sungeun K. Jeon for Gnea Research LLC
+﻿// Copyright (c) 2012-2016 Sungeun K. Jeon for Gnea Research LLC
 // Copyright (c) 2018 -	Bart Dring
 // Use of this source code is governed by a GPLv3 license that can be found in the LICENSE file.
 
@@ -610,9 +610,8 @@ void report_realtime_status(Channel& channel) {
     if (Channel* jc = Job::channel()) {
         msg << "|" << jc->_progress;
     }
-    for (auto const& module : Modules()) {
-        module->status_report(msg);
-    }
+    extern void dro_report_status(LogStream& msg);
+    dro_report_status(msg);
 #ifdef DEBUG_STEPPER_ISR
     msg << "|ISRs:" << Stepper::isr_count;
 #endif

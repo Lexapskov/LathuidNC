@@ -1,4 +1,4 @@
-#include "Module.h"
+﻿#include "Module.h"
 #include "Pin.h"
 #include "System.h"
 #include "Stepper.h"
@@ -18,7 +18,9 @@
 namespace {
 
 class DroScales;
+}
 static DroScales* s_dro = nullptr;
+namespace {
 
 class DroScales : public ConfigurableModule, public Module {
 private:
@@ -245,6 +247,14 @@ public:
 #endif
     }
 
+    void status_report_stream(LogStream& out) {
+#if defined(ESP32)
+        if (_pcntX || _pcntZ) {
+            out << "|DRO:" << String(getScaleMmX(), 3).c_str() << "," << String(getScaleMmZ(), 3).c_str();
+        }
+#endif
+    }
+
     Error calibrateBacklash(const char* value, AuthenticationLevel auth_level, Channel& out) {
 #if defined(ESP32)
         if (!state_is(State::Idle)) {
@@ -360,3 +370,9 @@ UserCommand dro_cal_cmd(nullptr, "DRO/CalibrateBacklash", cmd_calibrate_backlash
 UserCommand dro_stat_cmd(nullptr, "DRO/Status", cmd_dro_status, nullptr);
 
 } // namespace
+
+void dro_report_status(LogStream& msg) {
+    if (s_dro) {
+        s_dro->status_report_stream(msg);
+    }
+}
