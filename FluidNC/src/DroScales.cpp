@@ -20,7 +20,7 @@ namespace {
 class DroScales : public ConfigurableModule, public Module {
 private:
     Pin _xAPin, _xBPin, _zAPin, _zBPin;
-    float _xRes = 0.005f, _zRes = 0.005f, _approachFeed = 50.0f;
+    float _xRes = 0.005f, _zRes = 0.005f, _xApproachFeed = 50.0f, _zApproachFeed = 50.0f;
     bool _xInvert = false, _zInvert = false, _wasMoving = false, _calibrating = false, _inLineTrim = false, _manualDirty = false, _zeroSyncPending = false;
     float _trimSameDirX = 0.0f, _trimRevDirX = 0.0f, _trimSameDirZ = 0.0f, _trimRevDirZ = 0.0f;
     int8_t _lastDirX = 0, _lastDirZ = 0;
@@ -61,12 +61,12 @@ private:
     void trackExternalWco() { float wx = curWco(X_AXIS), dx = wx - _lastWcoX; if (std::fabs(dx) > 0.0001f) { _zeroTicksX += (int64_t)llroundf(dx / _xRes); _lastWcoX = wx; _prevScaleX = getScaleMmX(); } if (Axes::_numberAxis > Z_AXIS) { float wz = curWco(Z_AXIS), dz = wz - _lastWcoZ; if (std::fabs(dz) > 0.0001f) { _zeroTicksZ += (int64_t)llroundf(dz / _zRes); _lastWcoZ = wz; _prevScaleZ = getScaleMmZ(); } } }
     void loadTrimNvs() {
 #if defined(ESP32)
-        Preferences p; if (p.begin("dro_trim", true)) { _trimSameDirX = p.getFloat("sx", 0.0f); _trimRevDirX = p.getFloat("rx", 0.0f); _trimSameDirZ = p.getFloat("sz", 0.0f); _trimRevDirZ = p.getFloat("rz", 0.0f); _approachFeed = p.getFloat("af", _approachFeed); p.end(); }
+        Preferences p; if (p.begin("dro_trim", true)) { _trimSameDirX = p.getFloat("sx", 0.0f); _trimRevDirX = p.getFloat("rx", 0.0f); _trimSameDirZ = p.getFloat("sz", 0.0f); _trimRevDirZ = p.getFloat("rz", 0.0f); _xApproachFeed = p.getFloat("xaf", _xApproachFeed); _zApproachFeed = p.getFloat("zaf", _zApproachFeed); p.end(); }
 #endif
     }
     void saveTrimNvs() {
 #if defined(ESP32)
-        Preferences p; if (p.begin("dro_trim", false)) { p.putFloat("sx", _trimSameDirX); p.putFloat("rx", _trimRevDirX); p.putFloat("sz", _trimSameDirZ); p.putFloat("rz", _trimRevDirZ); p.putFloat("af", _approachFeed); p.end(); }
+        Preferences p; if (p.begin("dro_trim", false)) { p.putFloat("sx", _trimSameDirX); p.putFloat("rx", _trimRevDirX); p.putFloat("sz", _trimSameDirZ); p.putFloat("rz", _trimRevDirZ); p.putFloat("xaf", _xApproachFeed); p.putFloat("zaf", _zApproachFeed); p.end(); }
 #endif
     }
     void applyManualDeltaToMotors(float dx, float dz) {
@@ -88,13 +88,13 @@ public:
     void group(Configuration::HandlerBase& h) override {
         h.item("x_a_pin", _xAPin); h.item("x_b_pin", _xBPin); h.item("x_resolution", _xRes, 0.0001f, 0.1f); h.item("x_invert", _xInvert);
         h.item("z_a_pin", _zAPin); h.item("z_b_pin", _zBPin); h.item("z_resolution", _zRes, 0.0001f, 0.1f); h.item("z_invert", _zInvert);
-        h.item("approach_feed", _approachFeed, 5.0f, 1000.0f);
+        h.item("x_approach_feed", _xApproachFeed, 5.0f, 1000.0f); h.item("z_approach_feed", _zApproachFeed, 5.0f, 1000.0f);
     }
     void init() override {
         loadTrimNvs();
 #if defined(ESP32)
         bool okX = setupPcntUnit(_xAPin, _xBPin, _pcntX), okZ = setupPcntUnit(_zAPin, _zBPin, _pcntZ);
-        recordWco(); if (okX || okZ) log_info("DRO Scales ready (X:" << (okX ? "OK" : "OFF") << " Z:" << (okZ ? "OK" : "OFF") << " F" << _approachFeed << ")");
+        recordWco(); if (okX || okZ) log_info("DRO Scales ready (X:" << (okX ? "OK" : "OFF") << " Z:" << (okZ ? "OK" : "OFF") << " FX" << _xApproachFeed << " FZ" << _zApproachFeed << ")");
 #endif
     }
     void poll() override {
@@ -134,7 +134,7 @@ public:
         if (_calibrating || _inLineTrim || (!_pcntX && !_pcntZ)) return;
         protocol_buffer_synchronize(); if (sys.abort()) return;
         _inLineTrim = true;
-        auto trimAxis = [&](uint8_t ax, float tgtMpos, float res, float& tSame, float& tRev, int8_t& lDir, auto getScaleFn) {
+        auto trimAxis = [&](uint8_t ax, float tgtMpos, float res, float appFeed, float& tSame, float& tRev, int8_t& lDir, auto getScaleFn) {
             if (!(axisWords & (1 << ax))) return;
             readCounters();
             float wco = gc_state.coord_system[ax] + gc_state.coord_offset[ax] + gc_state.tool_length_offset[ax];
@@ -158,8 +158,8 @@ public:
             if (slack > 0.001f) { if (isRev) tRev = 0.7f * tRev + 0.3f * slack; else tSame = 0.7f * tSame + 0.3f * slack; }
             lDir = dir;
         };
-        if (_pcntX) trimAxis(X_AXIS, targetMpos[X_AXIS], _xRes, _trimSameDirX, _trimRevDirX, _lastDirX, [&]() { return getScaleMmX(); });
-        if (_pcntZ) trimAxis(Z_AXIS, targetMpos[Z_AXIS], _zRes, _trimSameDirZ, _trimRevDirZ, _lastDirZ, [&]() { return getScaleMmZ(); });
+        if (_pcntX) trimAxis(X_AXIS, targetMpos[X_AXIS], _xRes, _xApproachFeed, _trimSameDirX, _trimRevDirX, _lastDirX, [&]() { return getScaleMmX(); });
+        if (_pcntZ) trimAxis(Z_AXIS, targetMpos[Z_AXIS], _zRes, _zApproachFeed, _trimSameDirZ, _trimRevDirZ, _lastDirZ, [&]() { return getScaleMmZ(); });
         if (_pcntX && (axisWords & (1 << X_AXIS))) set_steps(X_AXIS, motor_pos_to_steps(targetMpos[X_AXIS], X_AXIS));
         if (_pcntZ && (axisWords & (1 << Z_AXIS))) set_steps(Z_AXIS, motor_pos_to_steps(targetMpos[Z_AXIS], Z_AXIS));
         plan_sync_position(); gc_sync_position(); _inLineTrim = false; readCounters(); _prevScaleX = getScaleMmX(); _prevScaleZ = getScaleMmZ();
@@ -187,7 +187,7 @@ public:
     }
     Error reportDroStatus(const char*, AuthenticationLevel, Channel& o) {
         readCounters(); log_info_to(o, "DRO X=" << String(getScaleMmX(), 3).c_str() << " (" << String(_trimSameDirX, 3).c_str() << "/" << String(_trimRevDirX, 3).c_str()
-            << ") Z=" << String(getScaleMmZ(), 3).c_str() << " (" << String(_trimSameDirZ, 3).c_str() << "/" << String(_trimRevDirZ, 3).c_str() << ") F" << String(_approachFeed, 0).c_str()); return Error::Ok;
+            << ") F" << String(_xApproachFeed, 0).c_str() << " Z=" << String(getScaleMmZ(), 3).c_str() << " (" << String(_trimSameDirZ, 3).c_str() << "/" << String(_trimRevDirZ, 3).c_str() << ") F" << String(_zApproachFeed, 0).c_str()); return Error::Ok;
     }
 };
 class DroPoller : public Module { public: DroPoller(const char* n) : Module(n) {} void poll() override { if (s_dro) s_dro->poll(); } void status_report(Channel& o) override { if (s_dro) s_dro->status_report(o); } };
