@@ -139,12 +139,12 @@ public:
             readCounters();
             float wco = gc_state.coord_system[ax] + gc_state.coord_offset[ax] + gc_state.tool_length_offset[ax];
             float targetWpos = tgtMpos - wco, err0 = targetWpos - getScaleFn();
-            if (std::fabs(err0) <= res || std::fabs(err0) > 5.0f) { if (std::fabs(err0) > 0.0001f) lDir = (err0 > 0.0f) ? 1 : -1; return; }
+            if (std::fabs(err0) <= res || std::fabs(err0) > 2.0f) { if (std::fabs(err0) > 0.0001f) lDir = (err0 > 0.0f) ? 1 : -1; return; }
             int8_t dir = (err0 > 0.0f) ? 1 : -1; bool isRev = (lDir != 0 && dir != lDir);
             float pred = isRev ? tRev : tSame, totalM = 0.0f; uint32_t t0 = millis();
             for (int iter = 0; iter < 5 && (millis() - t0) < 2000; iter++) {
                 readCounters(); float err = targetWpos - getScaleFn();
-                if (std::fabs(err) <= res || std::fabs(err) > 5.0f) break;
+                if (std::fabs(err) <= res || std::fabs(err) > 2.0f) break;
                 float move = err + ((iter == 0) ? (dir * pred) : 0.0f); totalM += move;
                 plan_line_data_t pl = {}; pl.feed_rate = _approachFeed;
                 float p[MAX_N_AXIS], t[MAX_N_AXIS]; steps_t c[MAX_N_AXIS];
@@ -160,7 +160,7 @@ public:
         };
         if (_pcntX) trimAxis(X_AXIS, targetMpos[X_AXIS], _xRes, _trimSameDirX, _trimRevDirX, _lastDirX, [&]() { return getScaleMmX(); });
         if (_pcntZ) trimAxis(Z_AXIS, targetMpos[Z_AXIS], _zRes, _trimSameDirZ, _trimRevDirZ, _lastDirZ, [&]() { return getScaleMmZ(); });
-        plan_sync_position(); gc_sync_position(); _inLineTrim = false; readCounters(); _prevScaleX = getScaleMmX(); _prevScaleZ = getScaleMmZ();
+        syncActiveWcsToScales(); _inLineTrim = false; readCounters(); _prevScaleX = getScaleMmX(); _prevScaleZ = getScaleMmZ();
 #endif
     }
     Error setApproachFeedCmd(const char* v, AuthenticationLevel, Channel& o) {
