@@ -48,7 +48,7 @@ private:
     float _startMposZ = 0.0f;
     float _startScaleX = 0.0f;
     float _startScaleZ = 0.0f;
-    bool _calibrating = false; // <-- РСЃРїСЂР°РІР»РµРЅРѕ: РѕР±СЉСЏРІР»РµРЅРёРµ С„Р»Р°РіР° РІРјРµСЃС‚Рѕ if
+    bool _calibrating = false; // <-- Р ВРЎРѓР С—РЎР‚Р В°Р Р†Р В»Р ВµР Р…Р С•: Р С•Р В±РЎР‰РЎРЏР Р†Р В»Р ВµР Р…Р С‘Р Вµ РЎвЂћР В»Р В°Р С–Р В° Р Р†Р СР ВµРЎРѓРЎвЂљР С• if
     int64_t _accTicksX = 0;
     int64_t _accTicksZ = 0;
     int64_t _zeroTicksX = 0;
@@ -206,7 +206,7 @@ public:
     void poll() override {
 #if defined(ESP32)
         if (!_pcntX && !_pcntZ) return;
-        if (_calibrating) return; // <-- РџРµСЂРµРЅРµСЃРµРЅРѕ СЃСЋРґР°: Р±Р»РѕРєРёСЂСѓРµРј С„РѕРЅРѕРІСѓСЋ СЃРёРЅС…СЂРѕРЅРёР·Р°С†РёСЋ Рё HardStop РЅР° РІСЂРµРјСЏ Р°РІС‚РѕС‚РµСЃС‚Р°
+        if (_calibrating) return; // <-- Р СџР ВµРЎР‚Р ВµР Р…Р ВµРЎРѓР ВµР Р…Р С• РЎРѓРЎР‹Р Т‘Р В°: Р В±Р В»Р С•Р С”Р С‘РЎР‚РЎС“Р ВµР С РЎвЂћР С•Р Р…Р С•Р Р†РЎС“РЎР‹ РЎРѓР С‘Р Р…РЎвЂ¦РЎР‚Р С•Р Р…Р С‘Р В·Р В°РЎвЂ Р С‘РЎР‹ Р С‘ HardStop Р Р…Р В° Р Р†РЎР‚Р ВµР СРЎРЏ Р В°Р Р†РЎвЂљР С•РЎвЂљР ВµРЎРѓРЎвЂљР В°
 
         uint32_t now = millis();
         if (now - _lastPollMs < 40) return;
