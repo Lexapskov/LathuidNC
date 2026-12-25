@@ -1,4 +1,4 @@
-﻿// Copyright (c) 2014-2016 Sungeun K. Jeon for Gnea Research LLC
+// Copyright (c) 2014-2016 Sungeun K. Jeon for Gnea Research LLC
 // Copyright (c) 2009-2011 Simen Svale Skogsrud
 // Copyright (c) 2018 -	Bart Dring
 // Use of this source code is governed by a GPLv3 license that can be found in the LICENSE file.
@@ -113,8 +113,6 @@ void mc_cancel_jog() {
 // mc_linear_no_check() is used by mc_arc() which pre-checks the arc limits using
 // a fast algorithm, so checking each segment is unnecessary.
 static bool mc_linear_no_check(float* target, plan_line_data_t* pl_data, float* position) {
-    extern void dro_apply_backlash(float* target, plan_line_data_t* pl_data, float* position);
-    dro_apply_backlash(target, pl_data, position);
     return config->_kinematics->cartesian_to_motors(target, pl_data, position);
 }
 bool mc_linear(float* target, plan_line_data_t* pl_data, float* position) {
