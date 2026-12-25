@@ -43,6 +43,10 @@ private:
     uint32_t _lastPollMs = 0;
     uint32_t _idleSettleStartMs = 0;
     bool _wasMoving = false;
+    float _startMposX = 0.0f;
+    float _startMposZ = 0.0f;
+    float _startScaleX = 0.0f;
+    float _startScaleZ = 0.0f;
     bool _calibrating = false; // <-- Исправлено: объявление флага вместо if
     int64_t _accTicksX = 0;
     int64_t _accTicksZ = 0;
@@ -208,20 +212,30 @@ public:
         readCounters();
 
         if (state_is(State::Cycle) || state_is(State::Jog)) {
-            _wasMoving = true;
-            _idleSettleStartMs = 0;
-
             float* cur_mpos = get_mpos();
-            if (_pcntX) {
-                float errX = std::fabs(cur_mpos[X_AXIS] - getScaleMmX());
-                if (errX > (_followingErrMm + _backlashX)) {
-                    send_alarm(ExecAlarm::HardStop);
+            if (!_wasMoving) {
+                _wasMoving = true;
+                _idleSettleStartMs = 0;
+                _startMposX = cur_mpos[X_AXIS];
+                _startScaleX = getScaleMmX();
+                if (Axes::_numberAxis > Z_AXIS) {
+                    _startMposZ = cur_mpos[Z_AXIS];
+                    _startScaleZ = getScaleMmZ();
                 }
-            }
-            if (_pcntZ && Axes::_numberAxis > Z_AXIS) {
-                float errZ = std::fabs(cur_mpos[Z_AXIS] - getScaleMmZ());
-                if (errZ > (_followingErrMm + _backlashZ)) {
-                    send_alarm(ExecAlarm::HardStop);
+            } else {
+                if (_pcntX) {
+                    float dMotorX = cur_mpos[X_AXIS] - _startMposX;
+                    float dScaleX = getScaleMmX() - _startScaleX;
+                    if (std::fabs(dMotorX - dScaleX) > (_followingErrMm + _backlashX)) {
+                        send_alarm(ExecAlarm::HardStop);
+                    }
+                }
+                if (_pcntZ && Axes::_numberAxis > Z_AXIS) {
+                    float dMotorZ = cur_mpos[Z_AXIS] - _startMposZ;
+                    float dScaleZ = getScaleMmZ() - _startScaleZ;
+                    if (std::fabs(dMotorZ - dScaleZ) > (_followingErrMm + _backlashZ)) {
+                        send_alarm(ExecAlarm::HardStop);
+                    }
                 }
             }
         } else if (state_is(State::Idle)) {
