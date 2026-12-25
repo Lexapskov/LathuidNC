@@ -37,6 +37,8 @@ private:
     float _followingErrMm = 0.25f;
     float _backlashX = 0.0f;
     float _backlashZ = 0.0f;
+    int8_t _lastDirX = 0;
+    int8_t _lastDirZ = 0;
 
     int32_t _lastSyncedStepsX = 0;
     int32_t _lastSyncedStepsZ = 0;
@@ -50,6 +52,8 @@ private:
     bool _calibrating = false; // <-- Исправлено: объявление флага вместо if
     int64_t _accTicksX = 0;
     int64_t _accTicksZ = 0;
+    int64_t _zeroTicksX = 0;
+    int64_t _zeroTicksZ = 0;
 
 
 #if defined(ESP32)
@@ -125,8 +129,8 @@ private:
 #endif
     }
 
-    float getScaleMmX() const { return _accTicksX * _xRes; }
-    float getScaleMmZ() const { return _accTicksZ * _zRes; }
+    float getScaleMmX() const { return (_accTicksX - _zeroTicksX) * _xRes; }
+    float getScaleMmZ() const { return (_accTicksZ - _zeroTicksZ) * _zRes; }
 
     void loadBacklashNvs() {
 #if defined(ESP32)
@@ -212,42 +216,18 @@ public:
         readCounters();
 
         if (state_is(State::Cycle) || state_is(State::Jog)) {
-            float* cur_mpos = get_mpos();
-            if (!_wasMoving) {
-                _wasMoving = true;
-                _idleSettleStartMs = 0;
-                _startMposX = cur_mpos[X_AXIS];
-                _startScaleX = getScaleMmX();
-                if (Axes::_numberAxis > Z_AXIS) {
-                    _startMposZ = cur_mpos[Z_AXIS];
-                    _startScaleZ = getScaleMmZ();
-                }
-            } else {
-                if (_pcntX) {
-                    float dMotorX = cur_mpos[X_AXIS] - _startMposX;
-                    float dScaleX = getScaleMmX() - _startScaleX;
-                    if (std::fabs(dMotorX - dScaleX) > (_followingErrMm + _backlashX)) {
-                        send_alarm(ExecAlarm::HardStop);
-                    }
-                }
-                if (_pcntZ && Axes::_numberAxis > Z_AXIS) {
-                    float dMotorZ = cur_mpos[Z_AXIS] - _startMposZ;
-                    float dScaleZ = getScaleMmZ() - _startScaleZ;
-                    if (std::fabs(dMotorZ - dScaleZ) > (_followingErrMm + _backlashZ)) {
-                        send_alarm(ExecAlarm::HardStop);
-                    }
-                }
-            }
+            _wasMoving = true;
+            _idleSettleStartMs = 0;
         } else if (state_is(State::Idle)) {
             if (_wasMoving) {
                 if (_idleSettleStartMs == 0) {
                     _idleSettleStartMs = now;
                 } else if (now - _idleSettleStartMs >= 150) {
                     _wasMoving = false;
-                    syncMachineToScales();
+                    // syncMachineToScales removed: UI uses |DRO directly without touching planner
                 }
             } else {
-                syncMachineToScales();
+                // syncMachineToScales removed: UI uses |DRO directly without touching planner
             }
         }
 #endif
@@ -281,18 +261,14 @@ public:
             char cmd[64];
             snprintf(cmd, sizeof(cmd), "G91 G1 %c%.3f F180", axisChar, distMm);
             execute_line(cmd, out, auth_level, false);
-            uint32_t t0 = millis();
-            while (!state_is(State::Idle) && (millis() - t0 < 5000)) {
-                protocol_execute_realtime();
-                delay(10);
-            }
+            protocol_buffer_synchronize();
             delay(250);
             readCounters();
         };
 
         auto runAxisTest = [&](char axisChar, float& outBacklash, bool hasScale, auto getScaleFn) {
             if (!hasScale) return;
-            // Предварительный ход +1.0 мм для выборки начального зазора
+            log_info_to(out, "Calibrating axis " << axisChar << "...");
             moveAndWait(axisChar, 1.0f);
 
             float sumBl = 0.0f;
@@ -316,11 +292,12 @@ public:
                     sumBl += blPos;
                     validSamples++;
                 }
+                log_info_to(out, "  " << axisChar << " cycle " << (i + 1) << "/3: bl-=" << String(blNeg, 3).c_str() << " bl+=" << String(blPos, 3).c_str());
             }
 
-            // Возврат в исходную точку (-1.0 мм)
             moveAndWait(axisChar, -1.0f);
             execute_line("G90", out, auth_level, false);
+            delay(50);
 
             outBacklash = (validSamples > 0) ? (sumBl / validSamples) : 0.0f;
         };
@@ -330,10 +307,121 @@ public:
 
         _calibrating = false;
         saveBacklashNvs();
-        syncMachineToScales();
+        // syncMachineToScales removed: UI uses |DRO directly without touching planner
 
         log_info_to(out, "Backlash (3x avg) -> X: " << String(_backlashX, 3).c_str()
                          << " mm, Z: " << String(_backlashZ, 3).c_str() << " mm");
+#endif
+        return Error::Ok;
+    }
+
+    void applyBacklash(float* target, plan_line_data_t* pl_data, float* position) {
+#if defined(ESP32)
+        if (_calibrating || !config->_kinematics) return;
+        float dx = target[X_AXIS] - position[X_AXIS];
+        float dz = (Axes::_numberAxis > Z_AXIS) ? (target[Z_AXIS] - position[Z_AXIS]) : 0.0f;
+
+        int8_t dirX = (dx > 0.0005f) ? 1 : ((dx < -0.0005f) ? -1 : 0);
+        int8_t dirZ = (dz > 0.0005f) ? 1 : ((dz < -0.0005f) ? -1 : 0);
+
+        float blShiftX = 0.0f;
+        float blShiftZ = 0.0f;
+
+        if (dirX != 0 && _lastDirX != 0 && dirX != _lastDirX && _backlashX > 0.0005f) {
+            blShiftX = dirX * _backlashX;
+        }
+        if (dirZ != 0 && _lastDirZ != 0 && dirZ != _lastDirZ && _backlashZ > 0.0005f) {
+            blShiftZ = dirZ * _backlashZ;
+        }
+
+        if (dirX != 0) _lastDirX = dirX;
+        if (dirZ != 0) _lastDirZ = dirZ; 
+
+        if (blShiftX != 0.0f || blShiftZ != 0.0f) {
+            float blTarget[MAX_N_AXIS];
+            float savedPos[MAX_N_AXIS];
+            for (axis_t a = X_AXIS; a < Axes::_numberAxis; a++) {
+                blTarget[a] = position[a];
+                savedPos[a] = position[a];
+            }
+            blTarget[X_AXIS] += blShiftX;
+            if (Axes::_numberAxis > Z_AXIS) {
+                blTarget[Z_AXIS] += blShiftZ;
+            }
+            plan_line_data_t blData = *pl_data;
+            blData.motion.rapidMotion = 1;
+            config->_kinematics->cartesian_to_motors(blTarget, &blData, savedPos);
+
+            // Возвращаем координату планировщика в исходную точку без движения моторов
+            for (axis_t a = X_AXIS; a < Axes::_numberAxis; a++) {
+                set_steps(a, motor_pos_to_steps(position[a], a));
+            }
+            plan_sync_position();
+        }
+#endif
+    }
+
+    Error setBacklashCmd(const char* value, AuthenticationLevel auth_level, Channel& out) {
+#if defined(ESP32)
+        if (value && *value) {
+            float bx = _backlashX, bz = _backlashZ;
+            if (sscanf(value, "%f,%f", &bx, &bz) >= 1) {
+                _backlashX = std::max(0.0f, std::min(5.0f, bx));
+                _backlashZ = std::max(0.0f, std::min(5.0f, bz));
+                saveBacklashNvs();
+            }
+        }
+        log_info_to(out, "Backlash saved -> X: " << String(_backlashX, 3).c_str() << " mm, Z: " << String(_backlashZ, 3).c_str() << " mm");
+#endif
+        return Error::Ok;
+    }
+
+    Error setCalibratingCmd(const char* value, AuthenticationLevel auth_level, Channel& out) {
+#if defined(ESP32)
+        _calibrating = (value && atoi(value) != 0);
+        if (_calibrating) {
+            _lastDirX = 0;
+            _lastDirZ = 0;
+        }
+#endif
+        return Error::Ok;
+    }
+
+    Error zeroScalesCmd(const char* value, AuthenticationLevel auth_level, Channel& out) {
+#if defined(ESP32)
+        readCounters();
+        float curX = getScaleMmX();
+        float curZ = getScaleMmZ();
+        float targetX = 0.0f;
+        float targetZ = 0.0f;
+        bool setX = false;
+        bool setZ = false;
+
+        if (!value || *value == '\0' || strcasecmp(value, "ALL") == 0) {
+            setX = true;
+            setZ = true;
+        } else if (value[0] == 'X' || value[0] == 'x') {
+            setX = true;
+            if (value[1] == '=') targetX = atof(value + 2);
+        } else if (value[0] == 'Z' || value[0] == 'z') {
+            setZ = true;
+            if (value[1] == '=') targetZ = atof(value + 2);
+        } else {
+            return Error::InvalidValue;
+        }
+
+        if (setX) {
+            _lastDirX = 0;
+            int64_t targetTicksX = (int64_t)llroundf(targetX / _xRes);
+            _zeroTicksX = _accTicksX - targetTicksX;
+        }
+        if (setZ) {
+            _lastDirZ = 0;
+            int64_t targetTicksZ = (int64_t)llroundf(targetZ / _zRes);
+            _zeroTicksZ = _accTicksZ - targetTicksZ;
+        }
+        log_info_to(out, "[ZERO] arg='" << (value ? value : "") << "' accX=" << (long)_accTicksX << " zeroX=" << (long)_zeroTicksX << " -> X=" << String(getScaleMmX(), 3).c_str()
+                 << " | accZ=" << (long)_accTicksZ << " zeroZ=" << (long)_zeroTicksZ << " -> Z=" << String(getScaleMmZ(), 3).c_str());
 #endif
         return Error::Ok;
     }
@@ -380,7 +468,25 @@ static Error cmd_dro_status(const char* v, AuthenticationLevel a, Channel& o) {
     return Error::Ok;
 }
 
+static Error cmd_set_backlash(const char* v, AuthenticationLevel a, Channel& o) {
+    if (s_dro) return s_dro->setBacklashCmd(v, a, o);
+    return Error::Ok;
+}
+
+static Error cmd_set_calibrating(const char* v, AuthenticationLevel a, Channel& o) {
+    if (s_dro) return s_dro->setCalibratingCmd(v, a, o);
+    return Error::Ok;
+}
+
+UserCommand dro_set_bl_cmd(nullptr, "DRO/SetBacklash", cmd_set_backlash, nullptr);
+UserCommand dro_cal_flag_cmd(nullptr, "DRO/Calibrating", cmd_set_calibrating, nullptr);
 UserCommand dro_cal_cmd(nullptr, "DRO/CalibrateBacklash", cmd_calibrate_backlash, nullptr);
+static Error cmd_dro_zero(const char* v, AuthenticationLevel a, Channel& o) {
+    if (s_dro) return s_dro->zeroScalesCmd(v, a, o);
+    return Error::Ok;
+}
+
+UserCommand dro_zero_cmd(nullptr, "DRO/Zero", cmd_dro_zero, nullptr);
 UserCommand dro_stat_cmd(nullptr, "DRO/Status", cmd_dro_status, nullptr);
 
 } // namespace
@@ -394,5 +500,11 @@ void dro_report_status(LogStream& msg) {
 void dro_poll() {
     if (s_dro) {
         s_dro->poll();
+    }
+}
+
+void dro_apply_backlash(float* target, plan_line_data_t* pl_data, float* position) {
+    if (s_dro) {
+        s_dro->applyBacklash(target, pl_data, position);
     }
 }
