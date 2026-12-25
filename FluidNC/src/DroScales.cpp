@@ -315,47 +315,22 @@ public:
 
     void applyBacklash(float* target, plan_line_data_t* pl_data, float* position) {
 #if defined(ESP32)
-        if (_calibrating || !config->_kinematics) return;
+        if (_calibrating) return;
         float dx = target[X_AXIS] - position[X_AXIS];
         float dz = (Axes::_numberAxis > Z_AXIS) ? (target[Z_AXIS] - position[Z_AXIS]) : 0.0f;
 
         int8_t dirX = (dx > 0.0005f) ? 1 : ((dx < -0.0005f) ? -1 : 0);
         int8_t dirZ = (dz > 0.0005f) ? 1 : ((dz < -0.0005f) ? -1 : 0);
 
-        float blShiftX = 0.0f;
-        float blShiftZ = 0.0f;
-
         if (dirX != 0 && _lastDirX != 0 && dirX != _lastDirX && _backlashX > 0.0005f) {
-            blShiftX = dirX * _backlashX;
+            target[X_AXIS] += dirX * _backlashX;
         }
         if (dirZ != 0 && _lastDirZ != 0 && dirZ != _lastDirZ && _backlashZ > 0.0005f) {
-            blShiftZ = dirZ * _backlashZ;
+            target[Z_AXIS] += dirZ * _backlashZ;
         }
 
         if (dirX != 0) _lastDirX = dirX;
-        if (dirZ != 0) _lastDirZ = dirZ; 
-
-        if (blShiftX != 0.0f || blShiftZ != 0.0f) {
-            float blTarget[MAX_N_AXIS];
-            float savedPos[MAX_N_AXIS];
-            for (axis_t a = X_AXIS; a < Axes::_numberAxis; a++) {
-                blTarget[a] = position[a];
-                savedPos[a] = position[a];
-            }
-            blTarget[X_AXIS] += blShiftX;
-            if (Axes::_numberAxis > Z_AXIS) {
-                blTarget[Z_AXIS] += blShiftZ;
-            }
-            plan_line_data_t blData = *pl_data;
-            blData.motion.rapidMotion = 1;
-            config->_kinematics->cartesian_to_motors(blTarget, &blData, savedPos);
-
-            // Возвращаем координату планировщика в исходную точку без движения моторов
-            for (axis_t a = X_AXIS; a < Axes::_numberAxis; a++) {
-                set_steps(a, motor_pos_to_steps(position[a], a));
-            }
-            plan_sync_position();
-        }
+        if (dirZ != 0) _lastDirZ = dirZ;
 #endif
     }
 
