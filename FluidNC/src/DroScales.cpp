@@ -61,6 +61,7 @@ private:
     uint32_t _manualMoveMs = 0;
     bool _manualDirty = false;
     bool _zeroSyncPending = false;
+    bool _inLineTrim = false;
 
 
 #if defined(ESP32)
@@ -234,7 +235,7 @@ public:
     void poll() override {
 #if defined(ESP32)
         if (!_pcntX && !_pcntZ) return;
-        if (_calibrating) return;
+        if (_calibrating || _inLineTrim) return;
 
         uint32_t now = millis();
         if (now - _lastPollMs < 40) return;
@@ -374,21 +375,49 @@ public:
         return Error::Ok;
     }
 
+    void onLineEnd(const float* targetMpos, AxisMask axisWords) {
+#if defined(ESP32)
+        if (_calibrating || _inLineTrim || (!_pcntX && !_pcntZ)) return;
+        protocol_buffer_synchronize();
+        if (sys.abort()) return;
+        _inLineTrim = true;
+        auto trimAxis = [&](uint8_t ax, float tgtMpos, float bl, int8_t& lDir, auto getScaleFn) {
+            if (!(axisWords & (1 << ax))) return;
+            uint32_t t0 = millis();
+            for (int iter = 0; iter < 4 && (millis() - t0) < 1500; iter++) {
+                readCounters();
+                float wco = gc_state.coord_system[ax] + gc_state.coord_offset[ax] + gc_state.tool_length_offset[ax];
+                float err = (tgtMpos - wco) - getScaleFn();
+                if (std::fabs(err) <= 0.01f || std::fabs(err) > 1.5f) break;
+                int8_t dir = (err > 0.0f) ? 1 : -1;
+                float move = err + ((iter == 0 && lDir != 0 && dir != lDir) ? (dir * bl) : 0.0f);
+                lDir = dir;
+                plan_line_data_t pl = {}; pl.feed_rate = 60.0f;
+                float p[MAX_N_AXIS], t[MAX_N_AXIS]; steps_t c[MAX_N_AXIS];
+                get_steps(c); steps_to_mpos(p, c); memcpy(t, p, sizeof(p)); t[ax] += move;
+                mc_linear(t, &pl, p); protocol_buffer_synchronize();
+                if (sys.abort()) break;
+                delay(20);
+            }
+        };
+        if (_pcntX && _backlashX > 0.0005f) trimAxis(X_AXIS, targetMpos[X_AXIS], _backlashX, _lastDirX, [&]() { return getScaleMmX(); });
+        if (_pcntZ && _backlashZ > 0.0005f) trimAxis(Z_AXIS, targetMpos[Z_AXIS], _backlashZ, _lastDirZ, [&]() { return getScaleMmZ(); });
+        plan_sync_position(); gc_sync_position();
+        _inLineTrim = false; readCounters(); _prevScaleX = getScaleMmX(); _prevScaleZ = getScaleMmZ();
+#endif
+    }
     void applyBacklash(float* target, plan_line_data_t* pl_data, float* position) {
 #if defined(ESP32)
-        if (_calibrating) return;
+        if (_calibrating || _inLineTrim) return;
         float dx = target[X_AXIS] - position[X_AXIS];
         float dz = (Axes::_numberAxis > Z_AXIS) ? (target[Z_AXIS] - position[Z_AXIS]) : 0.0f;
 
         int8_t dirX = (dx > 0.015f) ? 1 : ((dx < -0.015f) ? -1 : 0);
         int8_t dirZ = (dz > 0.015f) ? 1 : ((dz < -0.015f) ? -1 : 0);
 
-        if (dirX != 0 && _lastDirX != 0 && dirX != _lastDirX && _backlashX > 0.0005f) {
-            target[X_AXIS] += dirX * _backlashX;
-        }
-        if (dirZ != 0 && _lastDirZ != 0 && dirZ != _lastDirZ && _backlashZ > 0.0005f) {
-            target[Z_AXIS] += dirZ * _backlashZ;
-        }
+        bool isJog = state_is(State::Jog) || (pl_data && pl_data->is_jog);
+        if (isJog && dirX != 0 && _lastDirX != 0 && dirX != _lastDirX && _backlashX > 0.0005f) target[X_AXIS] += dirX * _backlashX;
+        if (isJog && dirZ != 0 && _lastDirZ != 0 && dirZ != _lastDirZ && _backlashZ > 0.0005f) target[Z_AXIS] += dirZ * _backlashZ;
 
         if (dirX != 0) _lastDirX = dirX;
         if (dirZ != 0) _lastDirZ = dirZ;
@@ -536,3 +565,4 @@ void dro_apply_backlash(float* target, plan_line_data_t* pl_data, float* positio
         s_dro->applyBacklash(target, pl_data, position);
     }
 }
+void dro_on_line_end(const float* targetMpos, AxisMask axisWords) { if (s_dro) s_dro->onLineEnd(targetMpos, axisWords); }

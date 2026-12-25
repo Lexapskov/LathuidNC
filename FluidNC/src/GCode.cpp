@@ -2157,7 +2157,12 @@ Error gc_execute_line(const char* input_line, Channel& channel) {
                 copyAxes(gc_state.position, gc_block.values.xyz);
             } else if (gc_update_pos == GCUpdatePos::System) {
                 gc_sync_position();
-            }  // == GCUpdatePos::None
+            }
+            if (!state_is(State::CheckMode) && gc_state.modal.motion != Motion::ProbeToward && gc_state.modal.motion != Motion::ProbeTowardNoError &&
+                gc_state.modal.motion != Motion::ProbeAway && gc_state.modal.motion != Motion::ProbeAwayNoError) {
+                extern void dro_on_line_end(const float* targetMpos, AxisMask axisWords);
+                dro_on_line_end(gc_block.values.xyz, axis_words);
+            }
         }
     }
     // [21. Program flow ]:
