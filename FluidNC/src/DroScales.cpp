@@ -160,7 +160,7 @@ public:
         };
         if (_pcntX) trimAxis(X_AXIS, targetMpos[X_AXIS], _xRes, _trimSameDirX, _trimRevDirX, _lastDirX, [&]() { return getScaleMmX(); });
         if (_pcntZ) trimAxis(Z_AXIS, targetMpos[Z_AXIS], _zRes, _trimSameDirZ, _trimRevDirZ, _lastDirZ, [&]() { return getScaleMmZ(); });
-        syncActiveWcsToScales(); _inLineTrim = false; readCounters(); _prevScaleX = getScaleMmX(); _prevScaleZ = getScaleMmZ();
+        plan_sync_position(); gc_sync_position(); _inLineTrim = false; readCounters(); _prevScaleX = getScaleMmX(); _prevScaleZ = getScaleMmZ();
 #endif
     }
     Error setApproachFeedCmd(const char* v, AuthenticationLevel, Channel& o) {
