@@ -1,4 +1,4 @@
-﻿#include "Module.h"
+#include "Module.h"
 #include "Pin.h"
 #include "System.h"
 #include "Stepper.h"
@@ -37,7 +37,8 @@ private:
     float _followingErrMm = 0.25f;
     float _backlashX = 0.0f;
     float _backlashZ = 0.0f;
-    int8_t    int8_t
+    int8_t _lastDirX = 0;
+    int8_t _lastDirZ = 0;
     int32_t _lastSyncedStepsX = 0;
     int32_t _lastSyncedStepsZ = 0;
     uint32_t _lastPollMs = 0;
@@ -47,7 +48,7 @@ private:
     float _startMposZ = 0.0f;
     float _startScaleX = 0.0f;
     float _startScaleZ = 0.0f;
-    bool _calibrating = false; // <-- Исправлено: объявление флага вместо if
+    bool _calibrating = false; // <-- РСЃРїСЂР°РІР»РµРЅРѕ: РѕР±СЉСЏРІР»РµРЅРёРµ С„Р»Р°РіР° РІРјРµСЃС‚Рѕ if
     int64_t _accTicksX = 0;
     int64_t _accTicksZ = 0;
     int64_t _zeroTicksX = 0;
@@ -205,7 +206,7 @@ public:
     void poll() override {
 #if defined(ESP32)
         if (!_pcntX && !_pcntZ) return;
-        if (_calibrating) return; // <-- Перенесено сюда: блокируем фоновую синхронизацию и HardStop на время автотеста
+        if (_calibrating) return; // <-- РџРµСЂРµРЅРµСЃРµРЅРѕ СЃСЋРґР°: Р±Р»РѕРєРёСЂСѓРµРј С„РѕРЅРѕРІСѓСЋ СЃРёРЅС…СЂРѕРЅРёР·Р°С†РёСЋ Рё HardStop РЅР° РІСЂРµРјСЏ Р°РІС‚РѕС‚РµСЃС‚Р°
 
         uint32_t now = millis();
         if (now - _lastPollMs < 40) return;
