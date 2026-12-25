@@ -5,6 +5,7 @@
 #include "Planner.h"
 #include "MotionControl.h"
 #include "Protocol.h"
+#include "GCode.h"
 #include "Report.h"
 #include "Settings.h"
 #include "Machine/MachineConfig.h"
@@ -48,7 +49,7 @@ private:
     float _startMposZ = 0.0f;
     float _startScaleX = 0.0f;
     float _startScaleZ = 0.0f;
-    bool _calibrating = false; // <-- Р ВРЎРѓР С—РЎР‚Р В°Р Р†Р В»Р ВµР Р…Р С•: Р С•Р В±РЎР‰РЎРЏР Р†Р В»Р ВµР Р…Р С‘Р Вµ РЎвЂћР В»Р В°Р С–Р В° Р Р†Р СР ВµРЎРѓРЎвЂљР С• if
+    bool _calibrating = false; // <-- Р В Р’ВР РЋР С“Р В РЎвЂ”Р РЋР вЂљР В Р’В°Р В Р вЂ Р В Р’В»Р В Р’ВµР В Р вЂ¦Р В РЎвЂў: Р В РЎвЂўР В Р’В±Р РЋР вЂ°Р РЋР РЏР В Р вЂ Р В Р’В»Р В Р’ВµР В Р вЂ¦Р В РЎвЂР В Р’Вµ Р РЋРІР‚С›Р В Р’В»Р В Р’В°Р В РЎвЂ“Р В Р’В° Р В Р вЂ Р В РЎВР В Р’ВµР РЋР С“Р РЋРІР‚С™Р В РЎвЂў if
     int64_t _accTicksX = 0;
     int64_t _accTicksZ = 0;
     int64_t _zeroTicksX = 0;
@@ -165,10 +166,24 @@ private:
 #endif
         steps_t sx = motor_pos_to_steps(pos[X_AXIS], X_AXIS);
         steps_t sz = (Axes::_numberAxis > Z_AXIS) ? motor_pos_to_steps(pos[Z_AXIS], Z_AXIS) : 0;
-        if (sx != _lastSyncedStepsX || sz != _lastSyncedStepsZ) {
+
+        bool wcoCleared = false;
+        if (std::fabs(gc_state.coord_offset[X_AXIS]) > 0.0001f) {
+            gc_state.coord_offset[X_AXIS] = 0.0f;
+            wcoCleared = true;
+        }
+        if (Axes::_numberAxis > Z_AXIS && std::fabs(gc_state.coord_offset[Z_AXIS]) > 0.0001f) {
+            gc_state.coord_offset[Z_AXIS] = 0.0f;
+            wcoCleared = true;
+        }
+
+        if (sx != _lastSyncedStepsX || sz != _lastSyncedStepsZ || wcoCleared) {
             set_steps(X_AXIS, sx);
             if (Axes::_numberAxis > Z_AXIS) {
                 set_steps(Z_AXIS, sz);
+            }
+            if (wcoCleared) {
+                gc_wco_changed();
             }
             plan_sync_position();
             gc_sync_position();
@@ -206,7 +221,7 @@ public:
     void poll() override {
 #if defined(ESP32)
         if (!_pcntX && !_pcntZ) return;
-        if (_calibrating) return; // <-- Р СџР ВµРЎР‚Р ВµР Р…Р ВµРЎРѓР ВµР Р…Р С• РЎРѓРЎР‹Р Т‘Р В°: Р В±Р В»Р С•Р С”Р С‘РЎР‚РЎС“Р ВµР С РЎвЂћР С•Р Р…Р С•Р Р†РЎС“РЎР‹ РЎРѓР С‘Р Р…РЎвЂ¦РЎР‚Р С•Р Р…Р С‘Р В·Р В°РЎвЂ Р С‘РЎР‹ Р С‘ HardStop Р Р…Р В° Р Р†РЎР‚Р ВµР СРЎРЏ Р В°Р Р†РЎвЂљР С•РЎвЂљР ВµРЎРѓРЎвЂљР В°
+        if (_calibrating) return; // <-- Р В РЎСџР В Р’ВµР РЋР вЂљР В Р’ВµР В Р вЂ¦Р В Р’ВµР РЋР С“Р В Р’ВµР В Р вЂ¦Р В РЎвЂў Р РЋР С“Р РЋР вЂ№Р В РўвЂР В Р’В°: Р В Р’В±Р В Р’В»Р В РЎвЂўР В РЎвЂќР В РЎвЂР РЋР вЂљР РЋРЎвЂњР В Р’ВµР В РЎВ Р РЋРІР‚С›Р В РЎвЂўР В Р вЂ¦Р В РЎвЂўР В Р вЂ Р РЋРЎвЂњР РЋР вЂ№ Р РЋР С“Р В РЎвЂР В Р вЂ¦Р РЋРІР‚В¦Р РЋР вЂљР В РЎвЂўР В Р вЂ¦Р В РЎвЂР В Р’В·Р В Р’В°Р РЋРІР‚В Р В РЎвЂР РЋР вЂ№ Р В РЎвЂ HardStop Р В Р вЂ¦Р В Р’В° Р В Р вЂ Р РЋР вЂљР В Р’ВµР В РЎВР РЋР РЏ Р В Р’В°Р В Р вЂ Р РЋРІР‚С™Р В РЎвЂўР РЋРІР‚С™Р В Р’ВµР РЋР С“Р РЋРІР‚С™Р В Р’В°
 
         uint32_t now = millis();
         if (now - _lastPollMs < 40) return;
