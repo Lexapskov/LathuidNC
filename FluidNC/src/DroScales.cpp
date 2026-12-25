@@ -160,6 +160,8 @@ public:
         };
         if (_pcntX) trimAxis(X_AXIS, targetMpos[X_AXIS], _xRes, _trimSameDirX, _trimRevDirX, _lastDirX, [&]() { return getScaleMmX(); });
         if (_pcntZ) trimAxis(Z_AXIS, targetMpos[Z_AXIS], _zRes, _trimSameDirZ, _trimRevDirZ, _lastDirZ, [&]() { return getScaleMmZ(); });
+        if (_pcntX && (axisWords & (1 << X_AXIS))) set_steps(X_AXIS, motor_pos_to_steps(targetMpos[X_AXIS], X_AXIS));
+        if (_pcntZ && (axisWords & (1 << Z_AXIS))) set_steps(Z_AXIS, motor_pos_to_steps(targetMpos[Z_AXIS], Z_AXIS));
         plan_sync_position(); gc_sync_position(); _inLineTrim = false; readCounters(); _prevScaleX = getScaleMmX(); _prevScaleZ = getScaleMmZ();
 #endif
     }
