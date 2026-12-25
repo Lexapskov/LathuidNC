@@ -37,9 +37,7 @@ private:
     float _followingErrMm = 0.25f;
     float _backlashX = 0.0f;
     float _backlashZ = 0.0f;
-    int8_t _lastDirX = 0;
-    int8_t _lastDirZ = 0;
-
+    int8_t    int8_t
     int32_t _lastSyncedStepsX = 0;
     int32_t _lastSyncedStepsZ = 0;
     uint32_t _lastPollMs = 0;
@@ -379,10 +377,7 @@ public:
     Error setCalibratingCmd(const char* value, AuthenticationLevel auth_level, Channel& out) {
 #if defined(ESP32)
         _calibrating = (value && atoi(value) != 0);
-        if (_calibrating) {
-            _lastDirX = 0;
-            _lastDirZ = 0;
-        }
+        if (_calibrating) {        }
 #endif
         return Error::Ok;
     }
@@ -410,14 +405,10 @@ public:
             return Error::InvalidValue;
         }
 
-        if (setX) {
-            _lastDirX = 0;
-            int64_t targetTicksX = (int64_t)llroundf(targetX / _xRes);
+        if (setX) {            int64_t targetTicksX = (int64_t)llroundf(targetX / _xRes);
             _zeroTicksX = _accTicksX - targetTicksX;
         }
-        if (setZ) {
-            _lastDirZ = 0;
-            int64_t targetTicksZ = (int64_t)llroundf(targetZ / _zRes);
+        if (setZ) {            int64_t targetTicksZ = (int64_t)llroundf(targetZ / _zRes);
             _zeroTicksZ = _accTicksZ - targetTicksZ;
         }
         log_info_to(out, "[ZERO] arg='" << (value ? value : "") << "' accX=" << (long)_accTicksX << " zeroX=" << (long)_zeroTicksX << " -> X=" << String(getScaleMmX(), 3).c_str()
