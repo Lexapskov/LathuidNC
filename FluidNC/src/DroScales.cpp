@@ -1,4 +1,4 @@
-#include "Module.h"
+﻿#include "Module.h"
 #include "Pin.h"
 #include "System.h"
 #include "Stepper.h"
@@ -21,12 +21,12 @@ class DroScales : public ConfigurableModule, public Module {
 private:
     Pin _xAPin, _xBPin, _zAPin, _zBPin;
     float _xRes = 0.005f, _zRes = 0.005f, _approachFeed = 50.0f;
-    bool _xInvert = false, _zInvert = false, _wasMoving = false, _calibrating = false, _inLineTrim = false, _manualDirty = false, _zeroSyncPending = false;
+    bool _xInvert = false, _zInvert = false, _wasMoving = false, _wasHoming = false, _calibrating = false, _inLineTrim = false, _manualDirty = false;
     float _trimSameDirX = 0.0f, _trimRevDirX = 0.0f, _trimSameDirZ = 0.0f, _trimRevDirZ = 0.0f;
     int8_t _lastDirX = 0, _lastDirZ = 0;
     uint32_t _lastPollMs = 0, _idleSettleStartMs = 0, _manualMoveMs = 0;
-    int64_t _accTicksX = 0, _accTicksZ = 0, _zeroTicksX = 0, _zeroTicksZ = 0;
-    float _prevScaleX = 0.0f, _prevScaleZ = 0.0f, _accumManualX = 0.0f, _accumManualZ = 0.0f;
+    int64_t _accTicksX = 0, _accTicksZ = 0, _homeTicksX = 0, _homeTicksZ = 0;
+    float _prevMachX = 0.0f, _prevMachZ = 0.0f, _accumManualX = 0.0f, _accumManualZ = 0.0f;
 #if defined(ESP32)
     pcnt_unit_handle_t _pcntX = nullptr, _pcntZ = nullptr;
     int _prevCountX = 0, _prevCountZ = 0;
@@ -54,8 +54,18 @@ private:
         if (_pcntZ) { int c = 0; pcnt_unit_get_count(_pcntZ, &c); int d = c - _prevCountZ; _prevCountZ = c; if (std::abs(c) > 20000) { pcnt_unit_clear_count(_pcntZ); _prevCountZ = 0; } _accTicksZ += _zInvert ? -d : d; }
 #endif
     }
-    float getScaleMmX() const { return (_accTicksX - _zeroTicksX) * _xRes; }
-    float getScaleMmZ() const { return (_accTicksZ - _zeroTicksZ) * _zRes; }
+    float getMachMmX() const { return (_accTicksX - _homeTicksX) * _xRes; }
+    float getMachMmZ() const { return (_accTicksZ - _homeTicksZ) * _zRes; }
+    float getAxisWco(uint8_t ax) const { return gc_state.coord_system[ax] + gc_state.coord_offset[ax] + gc_state.tool_length_offset[ax]; }
+    float getScaleWposX() const { return getMachMmX() - getAxisWco(X_AXIS); }
+    float getScaleWposZ() const { return (Axes::_numberAxis > Z_AXIS) ? (getMachMmZ() - getAxisWco(Z_AXIS)) : getMachMmZ(); }
+    void alignScaleMachToMpos() {
+        readCounters();
+        steps_t cs[MAX_N_AXIS]; get_steps(cs); float mpos[MAX_N_AXIS]; steps_to_mpos(mpos, cs);
+        _homeTicksX = _accTicksX - (int64_t)llroundf(mpos[X_AXIS] / _xRes);
+        if (Axes::_numberAxis > Z_AXIS) _homeTicksZ = _accTicksZ - (int64_t)llroundf(mpos[Z_AXIS] / _zRes);
+        _prevMachX = getMachMmX(); _prevMachZ = getMachMmZ();
+    }
     void loadTrimNvs() {
 #if defined(ESP32)
         Preferences p; if (p.begin("dro_trim", true)) { _trimSameDirX = p.getFloat("sx", 0.0f); _trimRevDirX = p.getFloat("rx", 0.0f); _trimSameDirZ = p.getFloat("sz", 0.0f); _trimRevDirZ = p.getFloat("rz", 0.0f); _approachFeed = p.getFloat("af", _approachFeed); p.end(); }
@@ -72,14 +82,6 @@ private:
         steps_t dsx = motor_pos_to_steps(dx, X_AXIS), dsz = (Axes::_numberAxis > Z_AXIS) ? motor_pos_to_steps(dz, Z_AXIS) : 0;
         if (dsx != 0 || dsz != 0) { set_steps(X_AXIS, cs[X_AXIS] + dsx); if (Axes::_numberAxis > Z_AXIS) set_steps(Z_AXIS, cs[Z_AXIS] + dsz); plan_sync_position(); gc_sync_position(); }
     }
-    void syncActiveWcsToScales() {
-        if (!config->_axes) return;
-        steps_t cs[MAX_N_AXIS]; get_steps(cs); float mpos[MAX_N_AXIS]; steps_to_mpos(mpos, cs);
-        auto ac = gc_state.modal.coord_select;
-        gc_state.coord_system[X_AXIS] = mpos[X_AXIS] - getScaleMmX() - gc_state.coord_offset[X_AXIS] - gc_state.tool_length_offset[X_AXIS];
-        if (Axes::_numberAxis > Z_AXIS) gc_state.coord_system[Z_AXIS] = mpos[Z_AXIS] - getScaleMmZ() - gc_state.coord_offset[Z_AXIS] - gc_state.tool_length_offset[Z_AXIS];
-        coords[ac]->set(gc_state.coord_system); gc_ngc_changed(ac); gc_wco_changed(); plan_sync_position(); gc_sync_position();
-    }
 public:
     DroScales(const char* name) : ConfigurableModule(name), Module(name) { s_dro = this; }
     void group(Configuration::HandlerBase& h) override {
@@ -91,39 +93,40 @@ public:
         loadTrimNvs();
 #if defined(ESP32)
         bool okX = setupPcntUnit(_xAPin, _xBPin, _pcntX), okZ = setupPcntUnit(_zAPin, _zBPin, _pcntZ);
-        if (okX || okZ) log_info("DRO Scales ready (X:" << (okX ? "OK" : "OFF") << " Z:" << (okZ ? "OK" : "OFF") << " F" << _approachFeed << ")");
+        if (okX || okZ) { alignScaleMachToMpos(); log_info("DRO Scales ready (X:" << (okX ? "OK" : "OFF") << " Z:" << (okZ ? "OK" : "OFF") << " F" << _approachFeed << ")"); }
 #endif
     }
     void poll() override {
 #if defined(ESP32)
         if ((!_pcntX && !_pcntZ) || _calibrating || _inLineTrim) return;
         uint32_t now = millis(); if (now - _lastPollMs < 40) return; _lastPollMs = now;
-        readCounters(); float curX = getScaleMmX(), curZ = getScaleMmZ();
-        if (state_is(State::Cycle) || state_is(State::Jog)) {
-            _wasMoving = true; _manualDirty = false; _accumManualX = _accumManualZ = 0.0f; _idleSettleStartMs = 0; _prevScaleX = curX; _prevScaleZ = curZ;
-        } else if (state_is(State::Idle)) {
-            if (_wasMoving) { if (_idleSettleStartMs == 0) _idleSettleStartMs = now; else if (now - _idleSettleStartMs >= 200) { _wasMoving = false; _prevScaleX = curX; _prevScaleZ = curZ; } }
+        readCounters(); float curX = getMachMmX(), curZ = getMachMmZ();
+        if (state_is(State::Homing)) { _wasHoming = true; _wasMoving = true; _manualDirty = false; _accumManualX = _accumManualZ = 0.0f; }
+        else if (state_is(State::Cycle) || state_is(State::Jog)) { _wasMoving = true; _manualDirty = false; _accumManualX = _accumManualZ = 0.0f; _idleSettleStartMs = 0; _prevMachX = curX; _prevMachZ = curZ; }
+        else if (state_is(State::Idle)) {
+            if (_wasHoming) { _wasHoming = false; _wasMoving = false; alignScaleMachToMpos(); }
+            else if (_wasMoving) { if (_idleSettleStartMs == 0) _idleSettleStartMs = now; else if (now - _idleSettleStartMs >= 200) { _wasMoving = false; _prevMachX = curX; _prevMachZ = curZ; } }
             else {
-                float dmx = curX - _prevScaleX, dmz = curZ - _prevScaleZ;
+                float dmx = curX - _prevMachX, dmz = curZ - _prevMachZ;
                 if (std::fabs(dmx) > 0.015f || std::fabs(dmz) > 0.015f) {
                     if (dmx > 0.015f) _lastDirX = 1; else if (dmx < -0.015f) _lastDirX = -1;
                     if (dmz > 0.015f) _lastDirZ = 1; else if (dmz < -0.015f) _lastDirZ = -1;
-                    _accumManualX += dmx; _accumManualZ += dmz; _prevScaleX = curX; _prevScaleZ = curZ; _manualMoveMs = now; _manualDirty = true;
+                    _accumManualX += dmx; _accumManualZ += dmz; _prevMachX = curX; _prevMachZ = curZ; _manualMoveMs = now; _manualDirty = true;
                 } else if (_manualDirty && (now - _manualMoveMs >= 250)) {
-                    _manualDirty = false; applyManualDeltaToMotors(_accumManualX, _accumManualZ); _accumManualX = _accumManualZ = 0.0f; syncActiveWcsToScales();
-                } else if (_zeroSyncPending && (now - _manualMoveMs >= 150)) { _zeroSyncPending = false; syncActiveWcsToScales(); }
+                    _manualDirty = false; applyManualDeltaToMotors(_accumManualX, _accumManualZ); _accumManualX = _accumManualZ = 0.0f;
+                }
             }
         }
 #endif
     }
     void status_report(Channel& out) override {
 #if defined(ESP32)
-        if (_pcntX || _pcntZ) out << "|DRO:" << String(getScaleMmX(), 3).c_str() << "," << String(getScaleMmZ(), 3).c_str();
+        if (_pcntX || _pcntZ) out << "|DRO:" << String(getScaleWposX(), 3).c_str() << "," << String(getScaleWposZ(), 3).c_str();
 #endif
     }
     void status_report_stream(LogStream& out) {
 #if defined(ESP32)
-        if (_pcntX || _pcntZ) out << "|DRO:" << String(getScaleMmX(), 3).c_str() << "," << String(getScaleMmZ(), 3).c_str();
+        if (_pcntX || _pcntZ) out << "|DRO:" << String(getScaleWposX(), 3).c_str() << "," << String(getScaleWposZ(), 3).c_str();
 #endif
     }
     void onLineEnd(const float* targetMpos, AxisMask axisWords) {
@@ -131,58 +134,40 @@ public:
         if (_calibrating || _inLineTrim || (!_pcntX && !_pcntZ)) return;
         protocol_buffer_synchronize(); if (sys.abort()) return;
         _inLineTrim = true;
-        auto trimAxis = [&](uint8_t ax, float tgtMpos, float res, float& tSame, float& tRev, int8_t& lDir, auto getScaleFn) {
+        auto trimAxis = [&](uint8_t ax, float tgtMpos, float res, float& tSame, float& tRev, int8_t& lDir, auto getWScaleFn) {
             if (!(axisWords & (1 << ax))) return;
-            readCounters();
-            float wco = gc_state.coord_system[ax] + gc_state.coord_offset[ax] + gc_state.tool_length_offset[ax];
-            float targetWpos = tgtMpos - wco, err0 = targetWpos - getScaleFn();
-            if (std::fabs(err0) <= res || std::fabs(err0) > 2.0f) { if (std::fabs(err0) > 0.0001f) lDir = (err0 > 0.0f) ? 1 : -1; return; }
+            readCounters(); float targetWpos = tgtMpos - getAxisWco(ax), err0 = targetWpos - getWScaleFn();
+            if (std::fabs(err0) <= res || std::fabs(err0) > 2.5f) { if (std::fabs(err0) > 0.0001f) lDir = (err0 > 0.0f) ? 1 : -1; return; }
             int8_t dir = (err0 > 0.0f) ? 1 : -1; bool isRev = (lDir != 0 && dir != lDir);
             float pred = isRev ? tRev : tSame, totalM = 0.0f; uint32_t t0 = millis();
-            for (int iter = 0; iter < 5 && (millis() - t0) < 2000; iter++) {
-                readCounters(); float err = targetWpos - getScaleFn();
-                if (std::fabs(err) <= res || std::fabs(err) > 2.0f) break;
+            for (int iter = 0; iter < 6 && (millis() - t0) < 2000; iter++) {
+                readCounters(); float err = targetWpos - getWScaleFn();
+                if (std::fabs(err) <= res || std::fabs(err) > 2.5f) break;
                 float move = err + ((iter == 0) ? (dir * pred) : 0.0f); totalM += move;
-                plan_line_data_t pl = {}; pl.feed_rate = _approachFeed;
+                plan_line_data_t pl = {}; pl.feed_rate = (iter == 0) ? _approachFeed : std::max(15.0f, _approachFeed * 0.5f);
                 float p[MAX_N_AXIS], t[MAX_N_AXIS]; steps_t c[MAX_N_AXIS];
                 get_steps(c); steps_to_mpos(p, c); memcpy(t, p, sizeof(p)); t[ax] += move;
                 mc_linear(t, &pl, p); protocol_buffer_synchronize();
-                if (sys.abort()) break; delay(15);
+                if (sys.abort()) break; delay(20);
             }
             readCounters();
-            float actualMove = std::fabs((targetWpos - getScaleFn()) - err0);
+            float actualMove = std::fabs((targetWpos - getWScaleFn()) - err0);
             float slack = std::max(0.0f, std::min(1.5f, std::fabs(totalM) - actualMove));
             if (slack > 0.001f) { if (isRev) tRev = 0.7f * tRev + 0.3f * slack; else tSame = 0.7f * tSame + 0.3f * slack; }
             lDir = dir;
         };
-        if (_pcntX) trimAxis(X_AXIS, targetMpos[X_AXIS], _xRes, _trimSameDirX, _trimRevDirX, _lastDirX, [&]() { return getScaleMmX(); });
-        if (_pcntZ) trimAxis(Z_AXIS, targetMpos[Z_AXIS], _zRes, _trimSameDirZ, _trimRevDirZ, _lastDirZ, [&]() { return getScaleMmZ(); });
-        syncActiveWcsToScales(); _inLineTrim = false; readCounters(); _prevScaleX = getScaleMmX(); _prevScaleZ = getScaleMmZ();
+        if (_pcntX) trimAxis(X_AXIS, targetMpos[X_AXIS], _xRes, _trimSameDirX, _trimRevDirX, _lastDirX, [&]() { return getScaleWposX(); });
+        if (_pcntZ) trimAxis(Z_AXIS, targetMpos[Z_AXIS], _zRes, _trimSameDirZ, _trimRevDirZ, _lastDirZ, [&]() { return getScaleWposZ(); });
+        plan_sync_position(); gc_sync_position(); _inLineTrim = false; readCounters(); _prevMachX = getMachMmX(); _prevMachZ = getMachMmZ();
 #endif
     }
-    Error setApproachFeedCmd(const char* v, AuthenticationLevel, Channel& o) {
-        if (v && *v) { float f = atof(v); if (f >= 5.0f && f <= 1000.0f) { _approachFeed = f; saveTrimNvs(); } }
-        log_info_to(o, "DRO approach_feed = F" << String(_approachFeed, 1).c_str()); return Error::Ok;
-    }
-    Error resetTrimCmd(const char*, AuthenticationLevel, Channel& o) {
-        _trimSameDirX = _trimRevDirX = _trimSameDirZ = _trimRevDirZ = 0.0f; saveTrimNvs();
-        log_info_to(o, "DRO adaptive trims reset to 0"); return Error::Ok;
-    }
+    Error setApproachFeedCmd(const char* v, AuthenticationLevel, Channel& o) { if (v && *v) { float f = atof(v); if (f >= 5.0f && f <= 1000.0f) { _approachFeed = f; saveTrimNvs(); } } log_info_to(o, "DRO approach_feed = F" << String(_approachFeed, 1).c_str()); return Error::Ok; }
+    Error resetTrimCmd(const char*, AuthenticationLevel, Channel& o) { _trimSameDirX = _trimRevDirX = _trimSameDirZ = _trimRevDirZ = 0.0f; saveTrimNvs(); log_info_to(o, "DRO adaptive trims reset to 0"); return Error::Ok; }
     Error setCalibratingCmd(const char* v, AuthenticationLevel, Channel&) { _calibrating = (v && atoi(v) != 0); return Error::Ok; }
-    Error zeroScalesCmd(const char* v, AuthenticationLevel, Channel& o) {
-        readCounters(); float tx = 0.0f, tz = 0.0f; bool sx = false, sz = false;
-        if (!v || !*v || strcasecmp(v, "ALL") == 0) { sx = sz = true; }
-        else if (v[0] == 'X' || v[0] == 'x') { sx = true; if (v[1] == '=') tx = atof(v + 2); }
-        else if (v[0] == 'Z' || v[0] == 'z') { sz = true; if (v[1] == '=') tz = atof(v + 2); }
-        else return Error::InvalidValue;
-        if (sx) _zeroTicksX = _accTicksX - (int64_t)llroundf(tx / _xRes);
-        if (sz) _zeroTicksZ = _accTicksZ - (int64_t)llroundf(tz / _zRes);
-        _prevScaleX = getScaleMmX(); _prevScaleZ = getScaleMmZ(); _accumManualX = _accumManualZ = 0.0f; _manualDirty = false; _manualMoveMs = millis(); _zeroSyncPending = true;
-        log_info_to(o, "[ZERO] X=" << String(getScaleMmX(), 3).c_str() << " Z=" << String(getScaleMmZ(), 3).c_str()); return Error::Ok;
-    }
+    Error zeroScalesCmd(const char*, AuthenticationLevel, Channel& o) { alignScaleMachToMpos(); log_info_to(o, "[DRO] Mach aligned to MPos"); return Error::Ok; }
     Error reportDroStatus(const char*, AuthenticationLevel, Channel& o) {
-        readCounters(); log_info_to(o, "DRO X=" << String(getScaleMmX(), 3).c_str() << " (" << String(_trimSameDirX, 3).c_str() << "/" << String(_trimRevDirX, 3).c_str()
-            << ") Z=" << String(getScaleMmZ(), 3).c_str() << " (" << String(_trimSameDirZ, 3).c_str() << "/" << String(_trimRevDirZ, 3).c_str() << ") F" << String(_approachFeed, 0).c_str()); return Error::Ok;
+        readCounters(); log_info_to(o, "DRO W=" << String(getScaleWposX(), 3).c_str() << "," << String(getScaleWposZ(), 3).c_str()
+            << " Mach=" << String(getMachMmX(), 3).c_str() << "," << String(getMachMmZ(), 3).c_str() << " F" << String(_approachFeed, 0).c_str()); return Error::Ok;
     }
 };
 class DroPoller : public Module { public: DroPoller(const char* n) : Module(n) {} void poll() override { if (s_dro) s_dro->poll(); } void status_report(Channel& o) override { if (s_dro) s_dro->status_report(o); } };
