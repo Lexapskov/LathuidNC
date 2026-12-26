@@ -58,7 +58,7 @@ private:
     float getScaleMmZ() const { return (_accTicksZ - _zeroTicksZ) * _zRes; }
     float curWco(uint8_t ax) const { return gc_state.coord_system[ax] + gc_state.coord_offset[ax] + gc_state.tool_length_offset[ax]; }
     void recordWco() { _lastWcoX = curWco(X_AXIS); if (Axes::_numberAxis > Z_AXIS) _lastWcoZ = curWco(Z_AXIS); }
-    void trackExternalWco() { float wx = curWco(X_AXIS), dx = wx - _lastWcoX; if (std::fabs(dx) > 0.0001f) { _zeroTicksX += (int64_t)llroundf(dx / _xRes); _lastWcoX = wx; _prevScaleX = getScaleMmX(); } if (Axes::_numberAxis > Z_AXIS) { float wz = curWco(Z_AXIS), dz = wz - _lastWcoZ; if (std::fabs(dz) > 0.0001f) { _zeroTicksZ += (int64_t)llroundf(dz / _zRes); _lastWcoZ = wz; _prevScaleZ = getScaleMmZ(); } } }
+    void trackExternalWco() { float wx = curWco(X_AXIS), wz = (Axes::_numberAxis > Z_AXIS) ? curWco(Z_AXIS) : 0.0f; bool cx = std::fabs(wx - _lastWcoX) > 0.0001f, cz = (Axes::_numberAxis > Z_AXIS) && (std::fabs(wz - _lastWcoZ) > 0.0001f); if (!cx && !cz) return; steps_t cs[MAX_N_AXIS]; float mpos[MAX_N_AXIS]; get_steps(cs); steps_to_mpos(mpos, cs); if (cx) { _zeroTicksX = _accTicksX - (int64_t)llroundf((mpos[X_AXIS] - wx) / _xRes); _lastWcoX = wx; _prevScaleX = getScaleMmX(); } if (cz) { _zeroTicksZ = _accTicksZ - (int64_t)llroundf((mpos[Z_AXIS] - wz) / _zRes); _lastWcoZ = wz; _prevScaleZ = getScaleMmZ(); } }
     void loadTrimNvs() {
 #if defined(ESP32)
         Preferences p; if (p.begin("dro_trim", true)) { _trimSameDirX = p.getFloat("sx", 0.0f); _trimRevDirX = p.getFloat("rx", 0.0f); _trimSameDirZ = p.getFloat("sz", 0.0f); _trimRevDirZ = p.getFloat("rz", 0.0f); _xApproachFeed = p.getFloat("xaf", _xApproachFeed); _zApproachFeed = p.getFloat("zaf", _zApproachFeed); p.end(); }
