@@ -141,21 +141,23 @@ public:
             float targetWpos = tgtMpos - wco, err0 = targetWpos - getScaleFn();
             if (std::fabs(err0) <= res || std::fabs(err0) > 2.0f) { if (std::fabs(err0) > 0.0001f) lDir = (err0 > 0.0f) ? 1 : -1; return; }
             int8_t dir = (err0 > 0.0f) ? 1 : -1; bool isRev = (lDir != 0 && dir != lDir);
-            float pred = isRev ? tRev : tSame, totalM = 0.0f; uint32_t t0 = millis();
+            float pred = isRev ? (0.75f * tRev) : 0.0f, totalM = 0.0f; uint32_t t0 = millis();
+            float trimFeed = std::min(appFeed, 18.0f);
             for (int iter = 0; iter < 5 && (millis() - t0) < 2000; iter++) {
                 readCounters(); float err = targetWpos - getScaleFn();
                 if (std::fabs(err) <= res || std::fabs(err) > 2.0f) break;
-                float move = err + ((iter == 0) ? (dir * pred) : 0.0f); totalM += move;
-                plan_line_data_t pl = {}; pl.feed_rate = _approachFeed;
+                if ((err > 0.0f ? 1 : -1) != dir) break;
+                float move = (0.75f * err) + ((iter == 0) ? (dir * pred) : 0.0f); totalM += move;
+                plan_line_data_t pl = {}; pl.feed_rate = trimFeed;
                 float p[MAX_N_AXIS], t[MAX_N_AXIS]; steps_t c[MAX_N_AXIS];
                 get_steps(c); steps_to_mpos(p, c); memcpy(t, p, sizeof(p)); t[ax] += move;
                 mc_linear(t, &pl, p); protocol_buffer_synchronize();
-                if (sys.abort()) break; delay(15);
+                if (sys.abort()) break; delay(20);
             }
             readCounters();
             float actualMove = std::fabs((targetWpos - getScaleFn()) - err0);
             float slack = std::max(0.0f, std::min(1.5f, std::fabs(totalM) - actualMove));
-            if (slack > 0.001f) { if (isRev) tRev = 0.7f * tRev + 0.3f * slack; else tSame = 0.7f * tSame + 0.3f * slack; }
+            if (isRev && slack > 0.001f) { tRev = 0.8f * tRev + 0.2f * slack; }
             lDir = dir;
         };
         if (_pcntX) trimAxis(X_AXIS, targetMpos[X_AXIS], _xRes, _xApproachFeed, _trimSameDirX, _trimRevDirX, _lastDirX, [&]() { return getScaleMmX(); });
@@ -166,8 +168,8 @@ public:
 #endif
     }
     Error setApproachFeedCmd(const char* v, AuthenticationLevel, Channel& o) {
-        if (v && *v) { float f = atof(v); if (f >= 5.0f && f <= 1000.0f) { _approachFeed = f; saveTrimNvs(); } }
-        log_info_to(o, "DRO approach_feed = F" << String(_approachFeed, 1).c_str()); return Error::Ok;
+        if (v && *v) { float f = atof(v); if (f >= 5.0f && f <= 1000.0f) { _xApproachFeed = _zApproachFeed = f; saveTrimNvs(); } }
+        log_info_to(o, "DRO approach_feed = F" << String(_xApproachFeed, 1).c_str()); return Error::Ok;
     }
     Error resetTrimCmd(const char*, AuthenticationLevel, Channel& o) {
         _trimSameDirX = _trimRevDirX = _trimSameDirZ = _trimRevDirZ = 0.0f; saveTrimNvs();
