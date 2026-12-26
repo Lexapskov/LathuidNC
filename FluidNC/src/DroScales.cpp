@@ -201,7 +201,7 @@ static Error cmd_dro_zero(const char* v, AuthenticationLevel a, Channel& o) { re
 static Error cmd_approach_feed(const char* v, AuthenticationLevel a, Channel& o) { return s_dro ? s_dro->setApproachFeedCmd(v, a, o) : Error::Ok; }
 static Error cmd_reset_trim(const char* v, AuthenticationLevel a, Channel& o) { return s_dro ? s_dro->resetTrimCmd(v, a, o) : Error::Ok; }
 UserCommand dro_cal_flag_cmd(nullptr, "DRO/Calibrating", cmd_set_calibrating, nullptr);
-UserCommand dro_zero_cmd(nullptr, "DRO/Zero", cmd_dro_zero, nullptr);
+UserCommand dro_zero_cmd(nullptr, "DRO/Zero", cmd_dro_zero, anyState, WG, false, false);
 UserCommand dro_stat_cmd(nullptr, "DRO/Status", cmd_dro_status, nullptr);
 UserCommand dro_feed_cmd(nullptr, "DRO/ApproachFeed", cmd_approach_feed, nullptr);
 UserCommand dro_reset_trim_cmd(nullptr, "DRO/ResetTrim", cmd_reset_trim, nullptr);
