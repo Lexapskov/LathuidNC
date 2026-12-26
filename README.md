@@ -1,53 +1,68 @@
-<img src="https://github.com/bdring/FluidNC/wiki/images/logos/FluidNC.svg" width="600">
+﻿# LathuidNC — прошивка ЧПУ для токарного станка (ESP32-S3 + оптические линейки)
 
-## Introduction
+Форк **FluidNC** для токарного станка с замкнутым покадровым позиционированием по квадратурным оптическим линейкам (`PCNT`), самообучающейся выборкой люфтов без перелёта и независимой работой с рабочими системами координат (`G54`–`G59`).
 
-**FluidNC** is a CNC firmware optimized for the ESP32 controller. It is the next generation of firmware from the creators of Grbl_ESP32. It includes a web based UI and the flexibility to operate a wide variety of machine types. This includes the ability to control machines with multiple tool types such as laser plus spindle or a tool changer.  
+## Совместимость версий
+* **Прошивка (`LathuidNC`):** `v4.1.1.90n-lexapsk` (плата `wifi_s3_octalPSRAM`, артефакт `.pio\build\wifi_s3_octalPSRAM\firmware.bin`)
+* **Веб-интерфейс (`Lathe_FigUI`):** `v0.6.2c` и выше (`dist\index.html.gz`, загружается во внутреннюю память через `/files`)
 
-## Firmware Architecture
+---
 
-- Object-Oriented hierarchical design
-- Hardware abstraction for machine features like spindles, motors, and stepper drivers
-- Extensible - Adding new features is much easier for the firmware as well as gcode senders.
+## Ключевые возможности и архитектура
 
-## Machine Definition Method
+### 1. Контур координат `D / W / M`
+* **`D` (`DPos`) — фактическая координата:** живые показания аппаратных счётчиков `PCNT` оптических линеек (передаются в статусной строке через `|DRO:X,Z`).
+* **`W` (`WPos`) — целевая координата:** чистое запрошенное положение из G-кода или шаговой кнопки; не искажается при выборке люфта и не сдвигает соседние системы координат.
+* **`M` (`MPos`) — исполнительный контур:** мотор физически выбирает люфт до попадания линейки `D` в цель `W`, после чего планировщик сохраняет точную привязку цели.
 
-There is no need to compile the firmware. You use an installation script to upload the latest release of the firmware and then create [config file](http://wiki.fluidnc.com/en/config/overview) text file that describes your machine.  That file is uploaded to the FLASH on the ESP32 using the USB/Serial port or WIFI.
+### 2. Самообучающийся односторонний доводчик (`onLineEnd`)
+* В конце каждого рабочего кадра (`G0` / `G1`) контроллер сравнивает фактическое положение линейки `D` с целью `W`.
+* Используются две адаптивные переменные на каждую ось с сохранением в энергонезависимую память (`NVS`):
+  * `_trimSameDir` — корректировка при продолжении движения в ту же сторону;
+  * `_trimRevDir` — корректировка при смене направления (выборка люфта винта/гайки).
+* **Подход без перелёта:** на стартовой итерации применяется консервативный преднатяг `0.85 × trim`, а финальный добор выполняется с мягким экспоненциальным подходом `0.8 × err` на пониженной подаче (`F18`). Это исключает перешагивание заданного размера и случайное заглубление резца в деталь.
 
-You can have multiple config files stored on the ESP32. The default is config.yaml, but you can change that with [**$Config/Filename=<myOtherConfig.yaml>**](http://wiki.fluidnc.com/en/features/commands_and_settings#config_filename)
+### 3. Независимые системы координат (`G54`–`G59`) и ручной режим
+* Внешние изменения смещений (`G54`–`G59`, зануление `G10 L20 P0`, корректоры длины/вылета инструмента `G43.1` / `G49`) автоматически отслеживаются прошивкой, сохраняя равенство `D = W` в каждой системе координат.
+* При ручном вращении маховиков в состоянии `Idle` перемещение по линейкам синхронизируется с контроллером, сохраняя актуальные координаты.
+* Если линейки не прописаны в `config.yaml` (или указаны `NO_PIN`) и не подключены физически, прошивка работает как стандартный разомкнутый контроллер FluidNC без ошибок.
 
-### AI Config File Helpers
+---
 
-Writing a config file by hand (or with the help of an AI assistant) can be error-prone given how many sections and fields FluidNC supports. The [`tools/`](tools/) directory has a formal spec, a JSON Schema, a command-line validator, and an MCP server that an AI assistant can call directly to check its own work. See [AI Config File Helpers](http://wiki.fluidnc.com/en/config/overview#ai-config-file-helpers) on the wiki for details.
+## Настройка `config.yaml`
 
-## Basic Grbl Compatibility
+Добавьте секцию `dro_scales` в конфигурационный файл станка (или настройте её через веб-интерфейс **Lathe_FigUI → Настройки → Web DRO**):
 
-The intent is to maintain as much Grbl compatibility as possible. It is 100% compatible with the day to day operations of running gcode with a sender, so there is no change to the Grbl gcode send/response protocol, and all Grbl gcode are supported. Most of the $ settings have been replaced with easily readable items in the config file.
+```yaml
+dro_scales:
+  x_a_pin: gpio.41
+  x_b_pin: gpio.40
+  x_resolution: 0.005
+  x_invert: false
+  z_a_pin: gpio.39
+  z_b_pin: gpio.38
+  z_resolution: 0.005
+  z_invert: true
+  approach_feed: 50
+```
 
+* `x_resolution` / `z_resolution` — цена импульса линейки в мм (для стандартных линеек 5 мкм — `0.005`).
+* `approach_feed` — базовая подача докатки в мм/мин (по умолчанию `50`).
 
-## WebUI
+---
 
-FluidNC includes a built-in browser-based Web UI (Esp32_WebUI) so you control the machine from a PC, phone, or tablet on the same Wifi network.
+## Сервисные команды терминала
 
-## Wiki
+| Команда | Назначение |
+| :--- | :--- |
+| `$DRO/Status` | Вывести текущие координаты линеек, выученные значения люфтов `(ход/реверс)` и подачу докатки |
+| `$DRO/ApproachFeed=50` | Изменить подачу докатки (мм/мин) и сохранить в NVS |
+| `$DRO/ResetTrim` | Сбросить накопленные значения самообучения люфтов в `0` |
+| `$DRO/Zero=ALL` | Привязать машинный ноль линеек к текущему `MPos` |
 
-[Check out the wiki](http://wiki.fluidnc.com) if you want the learn more about the feature or how to use it.
+---
 
-## Credits
-
-The original [Grbl](https://github.com/gnea/grbl) is an awesome project by Sungeon (Sonny) Jeon. I have known him for many years and he is always very helpful. I have used Grbl on many projects.
-
-The Wifi and WebUI is based on [this project.](https://github.com/luc-github/ESP3D-WEBUI)  
-
-## Discussion
-
-<img src="http://wiki.fluidnc.com/discord-logo_trans.png" width="180">
-
-We have a Discord server for the development this project. Ask for an invite
-
-
-## Donations
-
-This project requires a lot of work and often expensive items for testing. Please consider a safe, secure and highly appreciated donation via the PayPal link below or via the GitHub sponsor link at the top of the page.
-
-[![](https://www.paypalobjects.com/en_US/i/btn/btn_donateCC_LG.gif)](https://www.paypal.com/donate/?hosted_button_id=8DYLB6ZYYDG7Y)
+## Порядок работы совместно с `Lathe_FigUI` (`v0.6.2c`)
+1. Включите режим отображения **`Both`** (`D   W   M`) в панели **Position** и выберите удобный масштаб поперечной оси (**`X: Ø`** для диаметров или **`X: R`** для радиусов).
+2. Выберите систему координат (**`G54`–`G59`**), коснитесь заготовки и нажмите **Zero All** (выполняется `G10 L20 P0 X0 Z0` без сдвига соседних систем координат).
+3. Используйте шаговые кнопки (`0.01 / 0.1 / 1 / 10 / 100 мм`) — цель округляется кратно выбранному шагу, а доводчик автоматически выводит резец в размер. Удержание кнопки более `1 сек` запускает непрерывный джог (`$J=`), отпускание останавливает подачу мягко (`0x85`) без аварии.
