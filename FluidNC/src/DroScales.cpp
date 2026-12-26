@@ -21,7 +21,7 @@ class DroScales : public ConfigurableModule, public Module {
 private:
     Pin _xAPin, _xBPin, _zAPin, _zBPin;
     float _xRes = 0.005f, _zRes = 0.005f, _xApproachFeed = 50.0f, _zApproachFeed = 50.0f;
-    bool _xInvert = false, _zInvert = false, _wasMoving = false, _calibrating = false, _inLineTrim = false, _manualDirty = false, _zeroSyncPending = false;
+    bool _xInvert = false, _zInvert = false, _wasMoving = false, _calibrating = false, _inLineTrim = false, _manualDirty = false, _zeroSyncPending = false, _forceWcsSync = false, _nvsSavePending = false;
     float _trimSameDirX = 0.0f, _trimRevDirX = 0.0f, _trimSameDirZ = 0.0f, _trimRevDirZ = 0.0f;
     int8_t _lastDirX = 0, _lastDirZ = 0;
     uint32_t _lastPollMs = 0, _idleSettleStartMs = 0, _manualMoveMs = 0;
@@ -75,14 +75,17 @@ private:
         steps_t dsx = motor_pos_to_steps(dx, X_AXIS), dsz = (Axes::_numberAxis > Z_AXIS) ? motor_pos_to_steps(dz, Z_AXIS) : 0;
         if (dsx != 0 || dsz != 0) { set_steps(X_AXIS, cs[X_AXIS] + dsx); if (Axes::_numberAxis > Z_AXIS) set_steps(Z_AXIS, cs[Z_AXIS] + dsz); plan_sync_position(); gc_sync_position(); }
     }
-    void syncActiveWcsToScales() {
+    void applyRamWcsToScales(bool saveNvs) {
         if (!config->_axes) return;
         steps_t cs[MAX_N_AXIS]; get_steps(cs); float mpos[MAX_N_AXIS]; steps_to_mpos(mpos, cs);
         auto ac = gc_state.modal.coord_select;
         gc_state.coord_system[X_AXIS] = mpos[X_AXIS] - getScaleMmX() - gc_state.coord_offset[X_AXIS] - gc_state.tool_length_offset[X_AXIS];
         if (Axes::_numberAxis > Z_AXIS) gc_state.coord_system[Z_AXIS] = mpos[Z_AXIS] - getScaleMmZ() - gc_state.coord_offset[Z_AXIS] - gc_state.tool_length_offset[Z_AXIS];
-        coords[ac]->set(gc_state.coord_system); gc_ngc_changed(ac); gc_wco_changed(); recordWco(); plan_sync_position(); gc_sync_position();
+        gc_wco_changed(); recordWco(); plan_sync_position(); gc_sync_position();
+        if (saveNvs) { coords[ac]->set(gc_state.coord_system); gc_ngc_changed(ac); _nvsSavePending = false; }
+        else { _nvsSavePending = true; }
     }
+    void syncActiveWcsToScales() { applyRamWcsToScales(state_is(State::Idle)); }
 public:
     DroScales(const char* name) : ConfigurableModule(name), Module(name) { s_dro = this; }
     void group(Configuration::HandlerBase& h) override {
@@ -99,7 +102,7 @@ public:
     }
     void poll() override {
 #if defined(ESP32)
-        if ((!_pcntX && !_pcntZ) || _calibrating || _inLineTrim) return;
+        if (_forceWcsSync) { _forceWcsSync = false; applyRamWcsToScales(state_is(State::Idle)); } if (_nvsSavePending && state_is(State::Idle)) { _nvsSavePending = false; auto ac = gc_state.modal.coord_select; coords[ac]->set(gc_state.coord_system); gc_ngc_changed(ac); } if ((!_pcntX && !_pcntZ) || _calibrating || _inLineTrim) return;
         uint32_t now = millis(); if (now - _lastPollMs < 40) return; _lastPollMs = now;
         trackExternalWco(); readCounters(); float curX = getScaleMmX(), curZ = getScaleMmZ();
         if (state_is(State::Cycle) || state_is(State::Jog)) {
@@ -184,7 +187,7 @@ public:
         else return Error::InvalidValue;
         if (sx) _zeroTicksX = _accTicksX - (int64_t)llroundf(tx / _xRes);
         if (sz) _zeroTicksZ = _accTicksZ - (int64_t)llroundf(tz / _zRes);
-        _prevScaleX = getScaleMmX(); _prevScaleZ = getScaleMmZ(); _accumManualX = _accumManualZ = 0.0f; _manualDirty = false; _zeroSyncPending = false; syncActiveWcsToScales();
+        _prevScaleX = getScaleMmX(); _prevScaleZ = getScaleMmZ(); _accumManualX = _accumManualZ = 0.0f; _manualDirty = false; _zeroSyncPending = false; _forceWcsSync = true;
         log_info_to(o, "[ZERO] X=" << String(getScaleMmX(), 3).c_str() << " Z=" << String(getScaleMmZ(), 3).c_str()); return Error::Ok;
     }
     Error reportDroStatus(const char*, AuthenticationLevel, Channel& o) {
