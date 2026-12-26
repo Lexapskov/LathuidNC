@@ -184,7 +184,7 @@ public:
         else return Error::InvalidValue;
         if (sx) _zeroTicksX = _accTicksX - (int64_t)llroundf(tx / _xRes);
         if (sz) _zeroTicksZ = _accTicksZ - (int64_t)llroundf(tz / _zRes);
-        _prevScaleX = getScaleMmX(); _prevScaleZ = getScaleMmZ(); _accumManualX = _accumManualZ = 0.0f; _manualDirty = false; _manualMoveMs = millis(); _zeroSyncPending = true;
+        _prevScaleX = getScaleMmX(); _prevScaleZ = getScaleMmZ(); _accumManualX = _accumManualZ = 0.0f; _manualDirty = false; _zeroSyncPending = false; syncActiveWcsToScales();
         log_info_to(o, "[ZERO] X=" << String(getScaleMmX(), 3).c_str() << " Z=" << String(getScaleMmZ(), 3).c_str()); return Error::Ok;
     }
     Error reportDroStatus(const char*, AuthenticationLevel, Channel& o) {
