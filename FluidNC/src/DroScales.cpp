@@ -187,45 +187,7 @@ public:
         }
     }
 
-    void computeArcDirs(const float* startMpos, const float* targetMpos, const float* ijk, bool cw, uint8_t planeSelect,
-                        int8_t& startDirX, int8_t& startDirZ, int8_t& endDirX, int8_t& endDirZ) const {
-        startDirX = startDirZ = endDirX = endDirZ = 0;
-        axis_t a0 = X_AXIS, a1 = Y_AXIS;
-        Plane pl = static_cast<Plane>(planeSelect);
-        if (pl == Plane::ZX) { a0 = Z_AXIS; a1 = X_AXIS; }
-        else if (pl == Plane::YZ) { a0 = Y_AXIS; a1 = Z_AXIS; }
-
-        float r0_0 = -ijk[a0];
-        float r0_1 = -ijk[a1];
-        float r1_0 = (targetMpos[a0] - startMpos[a0]) - ijk[a0];
-        float r1_1 = (targetMpos[a1] - startMpos[a1]) - ijk[a1];
-
-        float t0_0 = cw ? r0_1 : -r0_1;
-        float t0_1 = cw ? -r0_0 : r0_0;
-        float t1_0 = cw ? r1_1 : -r1_1;
-        float t1_1 = cw ? -r1_0 : r1_0;
-
-        auto axisSign = [](float tang, float radial, bool towardCenter) -> int8_t {
-            if (std::fabs(tang) > 1e-4f) return (tang > 0.0f) ? 1 : -1;
-            if (std::fabs(radial) > 1e-4f) {
-                float v = towardCenter ? -radial : radial;
-                return (v > 0.0f) ? 1 : -1;
-            }
-            return 0;
-        };
-
-        int8_t s0 = axisSign(t0_0, r0_0, true);
-        int8_t s1 = axisSign(t0_1, r0_1, true);
-        int8_t e0 = axisSign(t1_0, r1_0, false);
-        int8_t e1 = axisSign(t1_1, r1_1, false);
-
-        if (a0 == X_AXIS) { startDirX = s0; endDirX = e0; }
-        else if (a0 == Z_AXIS) { startDirZ = s0; endDirZ = e0; }
-        if (a1 == X_AXIS) { startDirX = s1; endDirX = e1; }
-        else if (a1 == Z_AXIS) { startDirZ = s1; endDirZ = e1; }
-    }
-
-    void onLineStart(const float* startMpos, const float* targetMpos, const float* ijk, AxisMask axisWords, uint8_t motionMode, uint8_t planeSelect) {
+    void onLineStart(const float* startMpos, const float* targetMpos, AxisMask axisWords, uint8_t motionMode) {
 #if defined(ESP32)
         _startRevX = _startRevZ = _startActive = false;
         _startPreloadX = _startPreloadZ = 0.0f;
@@ -233,19 +195,10 @@ public:
         if (_calibrating || _inLineTrim || (!_pcntX && !_pcntZ)) return;
 
         Motion m = static_cast<Motion>(motionMode);
-        bool isArc = (m == Motion::CwArc || m == Motion::CcwArc);
-        int8_t startDirX = 0, startDirZ = 0;
-
-        if (isArc && ijk) {
-            computeArcDirs(startMpos, targetMpos, ijk, m == Motion::CwArc, planeSelect, startDirX, startDirZ, _cmdDirX, _cmdDirZ);
-            if (!_pcntX || !(axisWords & (1 << X_AXIS))) { startDirX = 0; _cmdDirX = 0; }
-            if (!_pcntZ || Axes::_numberAxis <= Z_AXIS || !(axisWords & (1 << Z_AXIS))) { startDirZ = 0; _cmdDirZ = 0; }
-        } else {
-            float dx = (_pcntX && (axisWords & (1 << X_AXIS))) ? (targetMpos[X_AXIS] - startMpos[X_AXIS]) : 0.0f;
-            float dz = (_pcntZ && Axes::_numberAxis > Z_AXIS && (axisWords & (1 << Z_AXIS))) ? (targetMpos[Z_AXIS] - startMpos[Z_AXIS]) : 0.0f;
-            if (std::fabs(dx) > _xRes) startDirX = _cmdDirX = (dx > 0.0f) ? 1 : -1;
-            if (std::fabs(dz) > _zRes) startDirZ = _cmdDirZ = (dz > 0.0f) ? 1 : -1;
-        }
+        float dx = (_pcntX && (axisWords & (1 << X_AXIS))) ? (targetMpos[X_AXIS] - startMpos[X_AXIS]) : 0.0f;
+        float dz = (_pcntZ && Axes::_numberAxis > Z_AXIS && (axisWords & (1 << Z_AXIS))) ? (targetMpos[Z_AXIS] - startMpos[Z_AXIS]) : 0.0f;
+        if (std::fabs(dx) > _xRes) _cmdDirX = (dx > 0.0f) ? 1 : -1;
+        if (std::fabs(dz) > _zRes) _cmdDirZ = (dz > 0.0f) ? 1 : -1;
 
         bool hasX = false, hasZ = false;
         if (!shouldSettleMove(m, axisWords, hasX, hasZ)) {
@@ -261,7 +214,7 @@ public:
         _startScaleZ = getScaleMmZ();
         _startMposX = startMpos[X_AXIS];
         _startMposZ = (Axes::_numberAxis > Z_AXIS) ? startMpos[Z_AXIS] : 0.0f;
-        _startActive = !isArc;
+        _startActive = true;
 
         _inLineTrim = true;
         auto preloadAxis = [&](uint8_t ax, float sMpos, int8_t dir, float tRev, int8_t lDir, bool& outRev, float& outPreload) {
@@ -280,8 +233,8 @@ public:
             set_steps(static_cast<axis_t>(ax), motor_pos_to_steps(sMpos, static_cast<axis_t>(ax)));
             plan_sync_position(); gc_sync_position();
         };
-        if (hasX) preloadAxis(X_AXIS, startMpos[X_AXIS], startDirX, _trimRevDirX, _lastDirX, _startRevX, _startPreloadX);
-        if (hasZ && !sys.abort()) preloadAxis(Z_AXIS, startMpos[Z_AXIS], startDirZ, _trimRevDirZ, _lastDirZ, _startRevZ, _startPreloadZ);
+        if (hasX) preloadAxis(X_AXIS, startMpos[X_AXIS], _cmdDirX, _trimRevDirX, _lastDirX, _startRevX, _startPreloadX);
+        if (hasZ && !sys.abort()) preloadAxis(Z_AXIS, startMpos[Z_AXIS], _cmdDirZ, _trimRevDirZ, _lastDirZ, _startRevZ, _startPreloadZ);
         _inLineTrim = false;
         if (sys.abort()) { _refCheckNeeded = true; _startActive = false; }
 #endif
@@ -292,7 +245,6 @@ public:
         if (_calibrating || _inLineTrim || (!_pcntX && !_pcntZ)) return;
 
         Motion m = static_cast<Motion>(motionMode);
-        bool isArc = (m == Motion::CwArc || m == Motion::CcwArc);
         bool hasX = false, hasZ = false;
         if (!shouldSettleMove(m, axisWords, hasX, hasZ)) {
             if (_cmdDirX != 0) _lastDirX = _cmdDirX;
@@ -317,7 +269,7 @@ public:
 
         float totalMX = 0.0f, totalMZ = 0.0f;
         uint32_t t0 = millis();
-        if ((m == Motion::Linear || isArc) && hasX && hasZ) {
+        if (m == Motion::Linear && hasX && hasZ) {
             float trimFeed = std::min(_xApproachFeed, _zApproachFeed);
             for (int iter = 0; iter < _settleIters && (millis() - t0) < 2000; iter++) {
                 readCounters();
@@ -369,7 +321,7 @@ public:
 
         readCounters();
         if (hasX) {
-            if (_startActive && !isArc) {
+            if (_startActive) {
                 float cmdMoveX = std::fabs(targetMpos[X_AXIS] - _startMposX);
                 float scaleMoveX = std::fabs(getScaleMmX() - _startScaleX);
                 float motorTravelX = cmdMoveX + _startPreloadX + std::fabs(totalMX);
@@ -383,7 +335,7 @@ public:
             set_steps(X_AXIS, motor_pos_to_steps(targetMpos[X_AXIS], X_AXIS));
         }
         if (hasZ) {
-            if (_startActive && !isArc) {
+            if (_startActive) {
                 float cmdMoveZ = std::fabs(targetMpos[Z_AXIS] - _startMposZ);
                 float scaleMoveZ = std::fabs(getScaleMmZ() - _startScaleZ);
                 float motorTravelZ = cmdMoveZ + _startPreloadZ + std::fabs(totalMZ);
@@ -493,6 +445,6 @@ UserCommand dro_settle_iters_cmd(nullptr, "DRO/SettleIters", cmd_dro_settle_iter
 }
 void dro_report_status(LogStream& msg) { if (s_dro) s_dro->status_report_stream(msg); }
 void dro_poll() { if (s_dro) s_dro->poll(); }
-void dro_on_line_start(const float* startMpos, const float* targetMpos, const float* ijk, AxisMask axisWords, uint8_t motionMode, uint8_t planeSelect) { if (s_dro) s_dro->onLineStart(startMpos, targetMpos, ijk, axisWords, motionMode, planeSelect); }
+void dro_on_line_start(const float* startMpos, const float* targetMpos, AxisMask axisWords, uint8_t motionMode) { if (s_dro) s_dro->onLineStart(startMpos, targetMpos, axisWords, motionMode); }
 void dro_on_line_end(const float* targetMpos, AxisMask axisWords, uint8_t motionMode) { if (s_dro) s_dro->onLineEnd(targetMpos, axisWords, motionMode); }
 void dro_record_jog_dir(const float* startMpos, const float* targetMpos, AxisMask axisWords) { if (s_dro) s_dro->recordJogDir(startMpos, targetMpos, axisWords); }

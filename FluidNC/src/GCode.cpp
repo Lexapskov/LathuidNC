@@ -2122,8 +2122,8 @@ Error gc_execute_line(const char* input_line, Channel& channel) {
         if (axis_command == AxisCommand::MotionMode) {
             if (!state_is(State::CheckMode) && gc_state.modal.motion != Motion::ProbeToward && gc_state.modal.motion != Motion::ProbeTowardNoError &&
                 gc_state.modal.motion != Motion::ProbeAway && gc_state.modal.motion != Motion::ProbeAwayNoError) {
-                extern void dro_on_line_start(const float* startMpos, const float* targetMpos, const float* ijk, AxisMask axisWords, uint8_t motionMode, uint8_t planeSelect);
-                dro_on_line_start(gc_state.position, gc_block.values.xyz, gc_block.values.ijk, axis_words, static_cast<uint8_t>(gc_state.modal.motion), static_cast<uint8_t>(gc_block.modal.plane_select));
+                extern void dro_on_line_start(const float* startMpos, const float* targetMpos, AxisMask axisWords, uint8_t motionMode);
+                dro_on_line_start(gc_state.position, gc_block.values.xyz, axis_words, static_cast<uint8_t>(gc_state.modal.motion));
             }
             
             GCUpdatePos gc_update_pos = GCUpdatePos::Target;
