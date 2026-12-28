@@ -21,7 +21,8 @@ class DroScales : public ConfigurableModule, public Module {
 private:
     Pin _xAPin, _xBPin, _zAPin, _zBPin;
     float _xRes = 0.005f, _zRes = 0.005f, _xApproachFeed = 50.0f, _zApproachFeed = 50.0f;
-    bool _xInvert = false, _zInvert = false, _wasMoving = false, _calibrating = false, _inLineTrim = false, _manualDirty = false, _zeroSyncPending = false, _forceWcsSync = false, _nvsSavePending = false;
+    bool _xInvert = false, _zInvert = false, _wasMoving = false, _calibrating = false, _inLineTrim = false, _manualDirty = false, _zeroSyncPending = false, _forceWcsSync = false, _nvsSavePending = false, _persistTrim = true, _trimDirty = false;
+    uint8_t _settleMode = 0;
     float _trimSameDirX = 0.0f, _trimRevDirX = 0.0f, _trimSameDirZ = 0.0f, _trimRevDirZ = 0.0f;
     int8_t _lastDirX = 0, _lastDirZ = 0;
     uint32_t _lastPollMs = 0, _idleSettleStartMs = 0, _manualMoveMs = 0;
@@ -59,14 +60,34 @@ private:
     float curWco(uint8_t ax) const { return gc_state.coord_system[ax] + gc_state.coord_offset[ax] + gc_state.tool_length_offset[ax]; }
     void recordWco() { _lastWcoX = curWco(X_AXIS); if (Axes::_numberAxis > Z_AXIS) _lastWcoZ = curWco(Z_AXIS); }
     void trackExternalWco() { float wx = curWco(X_AXIS), wz = (Axes::_numberAxis > Z_AXIS) ? curWco(Z_AXIS) : 0.0f; bool cx = std::fabs(wx - _lastWcoX) > 0.0001f, cz = (Axes::_numberAxis > Z_AXIS) && (std::fabs(wz - _lastWcoZ) > 0.0001f); if (!cx && !cz) return; steps_t cs[MAX_N_AXIS]; float mpos[MAX_N_AXIS]; get_steps(cs); steps_to_mpos(mpos, cs); if (cx) { _zeroTicksX = _accTicksX - (int64_t)llroundf((mpos[X_AXIS] - wx) / _xRes); _lastWcoX = wx; _prevScaleX = getScaleMmX(); } if (cz) { _zeroTicksZ = _accTicksZ - (int64_t)llroundf((mpos[Z_AXIS] - wz) / _zRes); _lastWcoZ = wz; _prevScaleZ = getScaleMmZ(); } }
+    const char* settleModeStr() const {
+        switch (_settleMode) { case 1: return "FEED"; case 2: return "G1_1AX"; case 3: return "OFF"; default: return "ALL"; }
+    }
     void loadTrimNvs() {
 #if defined(ESP32)
-        Preferences p; if (p.begin("dro_trim", true)) { _trimSameDirX = p.getFloat("sx", 0.0f); _trimRevDirX = p.getFloat("rx", 0.0f); _trimSameDirZ = p.getFloat("sz", 0.0f); _trimRevDirZ = p.getFloat("rz", 0.0f); _xApproachFeed = p.getFloat("xaf", _xApproachFeed); _zApproachFeed = p.getFloat("zaf", _zApproachFeed); p.end(); }
+        Preferences p; if (p.begin("dro_trim", true)) {
+            _persistTrim = p.getBool("pers", true);
+            if (_persistTrim) {
+                _settleMode = p.getUChar("smode", 0); if (_settleMode > 3) _settleMode = 0;
+                _trimSameDirX = p.getFloat("sx", 0.0f); _trimRevDirX = p.getFloat("rx", 0.0f);
+                _trimSameDirZ = p.getFloat("sz", 0.0f); _trimRevDirZ = p.getFloat("rz", 0.0f);
+            } else {
+                _settleMode = 0; _trimSameDirX = _trimRevDirX = _trimSameDirZ = _trimRevDirZ = 0.0f;
+            }
+            _xApproachFeed = p.getFloat("xaf", _xApproachFeed); _zApproachFeed = p.getFloat("zaf", _zApproachFeed); p.end();
+        }
 #endif
     }
-    void saveTrimNvs() {
+    void saveTrimNvs(bool force = false) {
 #if defined(ESP32)
-        Preferences p; if (p.begin("dro_trim", false)) { p.putFloat("sx", _trimSameDirX); p.putFloat("rx", _trimRevDirX); p.putFloat("sz", _trimSameDirZ); p.putFloat("rz", _trimRevDirZ); p.putFloat("xaf", _xApproachFeed); p.putFloat("zaf", _zApproachFeed); p.end(); }
+        if (!_persistTrim && !force) return;
+        Preferences p; if (p.begin("dro_trim", false)) {
+            p.putBool("pers", _persistTrim);
+            p.putUChar("smode", _persistTrim ? _settleMode : 0);
+            p.putFloat("sx", _persistTrim ? _trimSameDirX : 0.0f); p.putFloat("rx", _persistTrim ? _trimRevDirX : 0.0f);
+            p.putFloat("sz", _persistTrim ? _trimSameDirZ : 0.0f); p.putFloat("rz", _persistTrim ? _trimRevDirZ : 0.0f);
+            p.putFloat("xaf", _xApproachFeed); p.putFloat("zaf", _zApproachFeed); p.end(); _trimDirty = false;
+        }
 #endif
     }
     void applyManualDeltaToMotors(float dx, float dz) {
@@ -108,7 +129,7 @@ public:
         if (state_is(State::Cycle) || state_is(State::Jog)) {
             _wasMoving = true; _manualDirty = false; _accumManualX = _accumManualZ = 0.0f; _idleSettleStartMs = 0; _prevScaleX = curX; _prevScaleZ = curZ;
         } else if (state_is(State::Idle)) {
-            if (_wasMoving) { if (_idleSettleStartMs == 0) _idleSettleStartMs = now; else if (now - _idleSettleStartMs >= 200) { _wasMoving = false; _prevScaleX = curX; _prevScaleZ = curZ; } }
+            if (_wasMoving) { if (_idleSettleStartMs == 0) _idleSettleStartMs = now; else if (now - _idleSettleStartMs >= 200) { _wasMoving = false; _prevScaleX = curX; _prevScaleZ = curZ; if (_trimDirty && _persistTrim) saveTrimNvs(); } }
             else {
                 float dmx = curX - _prevScaleX, dmz = curZ - _prevScaleZ;
                 if (std::fabs(dmx) > 0.015f || std::fabs(dmz) > 0.015f) {
@@ -132,9 +153,17 @@ public:
         if (_pcntX || _pcntZ) out << "|DRO:" << String(getScaleMmX(), 3).c_str() << "," << String(getScaleMmZ(), 3).c_str();
 #endif
     }
-    void onLineEnd(const float* targetMpos, AxisMask axisWords) {
+    void onLineEnd(const float* targetMpos, AxisMask axisWords, uint8_t motionMode) {
 #if defined(ESP32)
         if (_calibrating || _inLineTrim || (!_pcntX && !_pcntZ)) return;
+        if (_settleMode == 3) return;
+        Motion m = static_cast<Motion>(motionMode);
+        if (_settleMode == 1 && m == Motion::Seek) return;
+        if (_settleMode == 2) {
+            if (m != Motion::Linear) return;
+            int axCnt = ((axisWords & (1 << X_AXIS)) ? 1 : 0) + ((axisWords & (1 << Z_AXIS)) ? 1 : 0);
+            if (axCnt != 1) return;
+        }
         protocol_buffer_synchronize(); if (sys.abort()) return;
         _inLineTrim = true;
         auto trimAxis = [&](uint8_t ax, float tgtMpos, float res, float appFeed, float& tSame, float& tRev, int8_t& lDir, auto getScaleFn) {
@@ -160,7 +189,7 @@ public:
             readCounters();
             float actualMove = std::fabs((targetWpos - getScaleFn()) - err0);
             float slack = std::max(0.0f, std::min(1.5f, std::fabs(totalM) - actualMove));
-            if (isRev && slack > 0.001f) { tRev = 0.8f * tRev + 0.2f * slack; }
+            if (isRev && slack > 0.001f) { tRev = 0.8f * tRev + 0.2f * slack; _trimDirty = true; }
             lDir = dir;
         };
         if (_pcntX) trimAxis(X_AXIS, targetMpos[X_AXIS], _xRes, _xApproachFeed, _trimSameDirX, _trimRevDirX, _lastDirX, [&]() { return getScaleMmX(); });
@@ -190,9 +219,25 @@ public:
         _prevScaleX = getScaleMmX(); _prevScaleZ = getScaleMmZ(); _accumManualX = _accumManualZ = 0.0f; _manualDirty = false; _zeroSyncPending = false; _forceWcsSync = true;
         log_info_to(o, "[ZERO] X=" << String(getScaleMmX(), 3).c_str() << " Z=" << String(getScaleMmZ(), 3).c_str()); return Error::Ok;
     }
+    Error setSettleModeCmd(const char* v, AuthenticationLevel, Channel& o) {
+        if (v && *v) {
+            if (strcasecmp(v, "ALL") == 0 || strcmp(v, "0") == 0) _settleMode = 0;
+            else if (strcasecmp(v, "FEED") == 0 || strcmp(v, "1") == 0) _settleMode = 1;
+            else if (strcasecmp(v, "G1_1AX") == 0 || strcmp(v, "2") == 0) _settleMode = 2;
+            else if (strcasecmp(v, "OFF") == 0 || strcmp(v, "3") == 0) _settleMode = 3;
+            else return Error::InvalidValue;
+            saveTrimNvs();
+        }
+        log_info_to(o, "DRO settle = " << settleModeStr() << " persist = " << (_persistTrim ? "1" : "0")); return Error::Ok;
+    }
+    Error setPersistCmd(const char* v, AuthenticationLevel, Channel& o) {
+        if (v && *v) { _persistTrim = (atoi(v) != 0); saveTrimNvs(true); }
+        log_info_to(o, "DRO persist = " << (_persistTrim ? "1" : "0")); return Error::Ok;
+    }
     Error reportDroStatus(const char*, AuthenticationLevel, Channel& o) {
         readCounters(); log_info_to(o, "DRO X=" << String(getScaleMmX(), 3).c_str() << " (" << String(_trimSameDirX, 3).c_str() << "/" << String(_trimRevDirX, 3).c_str()
-            << ") F" << String(_xApproachFeed, 0).c_str() << " Z=" << String(getScaleMmZ(), 3).c_str() << " (" << String(_trimSameDirZ, 3).c_str() << "/" << String(_trimRevDirZ, 3).c_str() << ") F" << String(_zApproachFeed, 0).c_str()); return Error::Ok;
+            << ") F" << String(_xApproachFeed, 0).c_str() << " Z=" << String(getScaleMmZ(), 3).c_str() << " (" << String(_trimSameDirZ, 3).c_str() << "/" << String(_trimRevDirZ, 3).c_str()
+            << ") F" << String(_zApproachFeed, 0).c_str() << " Settle=" << settleModeStr() << " Persist=" << (_persistTrim ? "1" : "0")); return Error::Ok;
     }
 };
 class DroPoller : public Module { public: DroPoller(const char* n) : Module(n) {} void poll() override { if (s_dro) s_dro->poll(); } void status_report(Channel& o) override { if (s_dro) s_dro->status_report(o); } };
@@ -203,12 +248,16 @@ static Error cmd_set_calibrating(const char* v, AuthenticationLevel a, Channel& 
 static Error cmd_dro_zero(const char* v, AuthenticationLevel a, Channel& o) { return s_dro ? s_dro->zeroScalesCmd(v, a, o) : Error::Ok; }
 static Error cmd_approach_feed(const char* v, AuthenticationLevel a, Channel& o) { return s_dro ? s_dro->setApproachFeedCmd(v, a, o) : Error::Ok; }
 static Error cmd_reset_trim(const char* v, AuthenticationLevel a, Channel& o) { return s_dro ? s_dro->resetTrimCmd(v, a, o) : Error::Ok; }
+static Error cmd_dro_settle(const char* v, AuthenticationLevel a, Channel& o) { return s_dro ? s_dro->setSettleModeCmd(v, a, o) : Error::Ok; }
+static Error cmd_dro_persist(const char* v, AuthenticationLevel a, Channel& o) { return s_dro ? s_dro->setPersistCmd(v, a, o) : Error::Ok; }
 UserCommand dro_cal_flag_cmd(nullptr, "DRO/Calibrating", cmd_set_calibrating, nullptr);
 UserCommand dro_zero_cmd(nullptr, "DRO/Zero", cmd_dro_zero, anyState, WG, false, false);
 UserCommand dro_stat_cmd(nullptr, "DRO/Status", cmd_dro_status, nullptr);
 UserCommand dro_feed_cmd(nullptr, "DRO/ApproachFeed", cmd_approach_feed, nullptr);
 UserCommand dro_reset_trim_cmd(nullptr, "DRO/ResetTrim", cmd_reset_trim, nullptr);
+UserCommand dro_settle_cmd(nullptr, "DRO/Settle", cmd_dro_settle, nullptr);
+UserCommand dro_persist_cmd(nullptr, "DRO/Persist", cmd_dro_persist, nullptr);
 }
 void dro_report_status(LogStream& msg) { if (s_dro) s_dro->status_report_stream(msg); }
 void dro_poll() { if (s_dro) s_dro->poll(); }
-void dro_on_line_end(const float* targetMpos, AxisMask axisWords) { if (s_dro) s_dro->onLineEnd(targetMpos, axisWords); }
+void dro_on_line_end(const float* targetMpos, AxisMask axisWords, uint8_t motionMode) { if (s_dro) s_dro->onLineEnd(targetMpos, axisWords, motionMode); }
