@@ -153,53 +153,121 @@ public:
         if (_pcntX || _pcntZ) out << "|DRO:" << String(getScaleMmX(), 3).c_str() << "," << String(getScaleMmZ(), 3).c_str();
 #endif
     }
+    float _startScaleX = 0.0f, _startScaleZ = 0.0f, _startPreloadX = 0.0f, _startPreloadZ = 0.0f;
+    bool _startRevX = false, _startRevZ = false;
+    void onLineStart(const float* startMpos, const float* targetMpos, AxisMask axisWords, uint8_t) {
+#if defined(ESP32)
+        if (_calibrating || _inLineTrim || (!_pcntX && !_pcntZ)) return;
+        _startRevX = _startRevZ = false;
+        _startPreloadX = _startPreloadZ = 0.0f;
+        if (_settleMode == 3) return;
+        protocol_buffer_synchronize(); if (sys.abort()) return;
+        readCounters();
+        _startScaleX = getScaleMmX(); _startScaleZ = getScaleMmZ();
+        _inLineTrim = true;
+        auto preloadAxis = [&](uint8_t ax, float sMpos, float tMpos, float res, float appFeed, float tRev, int8_t lDir, bool& outRev, float& outPreload) {
+            if (!(axisWords & (1 << ax))) return;
+            float delta = tMpos - sMpos;
+            if (std::fabs(delta) <= res) return;
+            int8_t dir = (delta > 0.0f) ? 1 : -1;
+            bool isRev = (lDir != 0 && dir != lDir);
+            outRev = isRev;
+            if (!isRev || tRev <= 0.001f || _preloadFactor <= 0.01f) return;
+            float takeUp = dir * (_preloadFactor * tRev);
+            outPreload = std::fabs(takeUp);
+            plan_line_data_t pl = {}; pl.feed_rate = std::min(appFeed, 18.0f);
+            float p[MAX_N_AXIS], t[MAX_N_AXIS]; steps_t c[MAX_N_AXIS];
+            get_steps(c); steps_to_mpos(p, c); memcpy(t, p, sizeof(p)); t[ax] += takeUp;
+            mc_linear(t, &pl, p); protocol_buffer_synchronize();
+            set_steps(ax, motor_pos_to_steps(sMpos, ax));
+            plan_sync_position(); gc_sync_position();
+        };
+        if (_pcntX) preloadAxis(X_AXIS, startMpos[X_AXIS], targetMpos[X_AXIS], _xRes, _xApproachFeed, _trimRevDirX, _lastDirX, _startRevX, _startPreloadX);
+        if (_pcntZ) preloadAxis(Z_AXIS, startMpos[Z_AXIS], targetMpos[Z_AXIS], _zRes, _zApproachFeed, _trimRevDirZ, _lastDirZ, _startRevZ, _startPreloadZ);
+        _inLineTrim = false;
+#endif
+    }
     void onLineEnd(const float* targetMpos, AxisMask axisWords, uint8_t motionMode) {
 #if defined(ESP32)
         if (_calibrating || _inLineTrim || (!_pcntX && !_pcntZ)) return;
         if (_settleMode == 3) return;
         Motion m = static_cast<Motion>(motionMode);
+        bool hasX = _pcntX && ((axisWords & (1 << X_AXIS)) != 0);
+        bool hasZ = _pcntZ && ((axisWords & (1 << Z_AXIS)) != 0);
+        int axCnt = (hasX ? 1 : 0) + (hasZ ? 1 : 0);
         if (_settleMode == 1 && m == Motion::Seek) return;
-        if (_settleMode == 2) {
-            if (m != Motion::Linear) return;
-            int axCnt = ((axisWords & (1 << X_AXIS)) ? 1 : 0) + ((axisWords & (1 << Z_AXIS)) ? 1 : 0);
-            if (axCnt != 1) return;
-        }
+        if (_settleMode == 2 && (m != Motion::Linear || axCnt != 1)) return;
         protocol_buffer_synchronize(); if (sys.abort()) return;
         _inLineTrim = true;
-        auto trimAxis = [&](uint8_t ax, float tgtMpos, float res, float appFeed, float& tSame, float& tRev, int8_t& lDir, auto getScaleFn) {
-            if (!(axisWords & (1 << ax))) return;
-            readCounters();
-            float wco = gc_state.coord_system[ax] + gc_state.coord_offset[ax] + gc_state.tool_length_offset[ax];
-            float targetWpos = tgtMpos - wco, err0 = targetWpos - getScaleFn();
-            if (std::fabs(err0) <= res || std::fabs(err0) > 2.0f) { if (std::fabs(err0) > 0.0001f) lDir = (err0 > 0.0f) ? 1 : -1; return; }
-            int8_t dir = (err0 > 0.0f) ? 1 : -1; bool isRev = (lDir != 0 && dir != lDir);
-            float pred = isRev ? (_preloadFactor * tRev) : 0.0f, totalM = 0.0f; uint32_t t0 = millis();
-            float trimFeed = std::min(appFeed, 18.0f);
+        float wcoX = gc_state.coord_system[X_AXIS] + gc_state.coord_offset[X_AXIS] + gc_state.tool_length_offset[X_AXIS];
+        float wcoZ = (Axes::_numberAxis > Z_AXIS) ? (gc_state.coord_system[Z_AXIS] + gc_state.coord_offset[Z_AXIS] + gc_state.tool_length_offset[Z_AXIS]) : 0.0f;
+        float tgtWposX = targetMpos[X_AXIS] - wcoX;
+        float tgtWposZ = (Axes::_numberAxis > Z_AXIS) ? (targetMpos[Z_AXIS] - wcoZ) : 0.0f;
+        readCounters();
+        float err0X = hasX ? (tgtWposX - getScaleMmX()) : 0.0f;
+        float err0Z = hasZ ? (tgtWposZ - getScaleMmZ()) : 0.0f;
+        int8_t dirX = (std::fabs(err0X) > 0.0001f) ? (err0X > 0.0f ? 1 : -1) : 0;
+        int8_t dirZ = (std::fabs(err0Z) > 0.0001f) ? (err0Z > 0.0f ? 1 : -1) : 0;
+        bool isRevX = _startRevX || (_lastDirX != 0 && dirX != 0 && dirX != _lastDirX);
+        bool isRevZ = _startRevZ || (_lastDirZ != 0 && dirZ != 0 && dirZ != _lastDirZ);
+        float totalMX = 0.0f, totalMZ = 0.0f;
+        uint32_t t0 = millis();
+        if (m == Motion::Linear && axCnt == 2) {
+            float trimFeed = std::min(std::min(_xApproachFeed, _zApproachFeed), 18.0f);
             for (int iter = 0; iter < 5 && (millis() - t0) < 2000; iter++) {
-                readCounters(); float err = targetWpos - getScaleFn();
-                if (std::fabs(err) <= res || std::fabs(err) > 2.0f) break;
-                if ((err > 0.0f ? 1 : -1) != dir) break;
-                float move = (0.75f * err) + ((iter == 0) ? (dir * pred) : 0.0f); totalM += move;
+                readCounters();
+                float errX = tgtWposX - getScaleMmX();
+                float errZ = tgtWposZ - getScaleMmZ();
+                bool doneX = (std::fabs(errX) <= _xRes || std::fabs(errX) > 2.0f || (dirX != 0 && (errX > 0.0f ? 1 : -1) != dirX));
+                bool doneZ = (std::fabs(errZ) <= _zRes || std::fabs(errZ) > 2.0f || (dirZ != 0 && (errZ > 0.0f ? 1 : -1) != dirZ));
+                if (doneX && doneZ) break;
+                float moveX = doneX ? 0.0f : (0.75f * errX);
+                float moveZ = doneZ ? 0.0f : (0.75f * errZ);
+                totalMX += moveX; totalMZ += moveZ;
                 plan_line_data_t pl = {}; pl.feed_rate = trimFeed;
                 float p[MAX_N_AXIS], t[MAX_N_AXIS]; steps_t c[MAX_N_AXIS];
-                get_steps(c); steps_to_mpos(p, c); memcpy(t, p, sizeof(p)); t[ax] += move;
+                get_steps(c); steps_to_mpos(p, c); memcpy(t, p, sizeof(p));
+                t[X_AXIS] += moveX; t[Z_AXIS] += moveZ;
                 mc_linear(t, &pl, p); protocol_buffer_synchronize();
                 if (sys.abort()) break; delay(20);
             }
-            readCounters();
-            float actualMove = std::fabs((targetWpos - getScaleFn()) - err0);
-            float slack = std::max(0.0f, std::min(1.5f, std::fabs(totalM) - actualMove));
-            if (isRev && slack > 0.001f) { tRev = 0.8f * tRev + 0.2f * slack; _trimDirty = true; }
-            lDir = dir;
-        };
-        if (_pcntX) trimAxis(X_AXIS, targetMpos[X_AXIS], _xRes, _xApproachFeed, _trimSameDirX, _trimRevDirX, _lastDirX, [&]() { return getScaleMmX(); });
-        if (_pcntZ) trimAxis(Z_AXIS, targetMpos[Z_AXIS], _zRes, _zApproachFeed, _trimSameDirZ, _trimRevDirZ, _lastDirZ, [&]() { return getScaleMmZ(); });
-        if (_pcntX && (axisWords & (1 << X_AXIS))) set_steps(X_AXIS, motor_pos_to_steps(targetMpos[X_AXIS], X_AXIS));
-        if (_pcntZ && (axisWords & (1 << Z_AXIS))) set_steps(Z_AXIS, motor_pos_to_steps(targetMpos[Z_AXIS], Z_AXIS));
+        } else {
+            auto trimAxis = [&](uint8_t ax, float tgtWpos, float res, float appFeed, float err0, int8_t dir, float& totalM, auto getScaleFn) {
+                if (std::fabs(err0) <= res || std::fabs(err0) > 2.0f || dir == 0) return;
+                float trimFeed = std::min(appFeed, 18.0f);
+                for (int iter = 0; iter < 5 && (millis() - t0) < 2000; iter++) {
+                    readCounters(); float err = tgtWpos - getScaleFn();
+                    if (std::fabs(err) <= res || std::fabs(err) > 2.0f) break;
+                    if ((err > 0.0f ? 1 : -1) != dir) break;
+                    float move = 0.75f * err; totalM += move;
+                    plan_line_data_t pl = {}; pl.feed_rate = trimFeed;
+                    float p[MAX_N_AXIS], t[MAX_N_AXIS]; steps_t c[MAX_N_AXIS];
+                    get_steps(c); steps_to_mpos(p, c); memcpy(t, p, sizeof(p)); t[ax] += move;
+                    mc_linear(t, &pl, p); protocol_buffer_synchronize();
+                    if (sys.abort()) break; delay(20);
+                }
+            };
+            if (hasX) trimAxis(X_AXIS, tgtWposX, _xRes, _xApproachFeed, err0X, dirX, totalMX, [&]() { return getScaleMmX(); });
+            if (hasZ) trimAxis(Z_AXIS, tgtWposZ, _zRes, _zApproachFeed, err0Z, dirZ, totalMZ, [&]() { return getScaleMmZ(); });
+        }
+        readCounters();
+        if (hasX) {
+            float actX = std::fabs((tgtWposX - getScaleMmX()) - err0X) + _startPreloadX;
+            float slackX = std::max(0.0f, std::min(1.5f, (std::fabs(totalMX) + _startPreloadX) - actX));
+            if (isRevX && slackX > 0.001f) { _trimRevDirX = 0.8f * _trimRevDirX + 0.2f * slackX; _trimDirty = true; }
+            if (dirX != 0) _lastDirX = dirX;
+            set_steps(X_AXIS, motor_pos_to_steps(targetMpos[X_AXIS], X_AXIS));
+        }
+        if (hasZ) {
+            float actZ = std::fabs((tgtWposZ - getScaleMmZ()) - err0Z) + _startPreloadZ;
+            float slackZ = std::max(0.0f, std::min(1.5f, (std::fabs(totalMZ) + _startPreloadZ) - actZ));
+            if (isRevZ && slackZ > 0.001f) { _trimRevDirZ = 0.8f * _trimRevDirZ + 0.2f * slackZ; _trimDirty = true; }
+            if (dirZ != 0) _lastDirZ = dirZ;
+            set_steps(Z_AXIS, motor_pos_to_steps(targetMpos[Z_AXIS], Z_AXIS));
+        }
         plan_sync_position(); gc_sync_position(); _inLineTrim = false; readCounters(); _prevScaleX = getScaleMmX(); _prevScaleZ = getScaleMmZ();
 #endif
-    }
-    Error setApproachFeedCmd(const char* v, AuthenticationLevel, Channel& o) {
+    }    Error setApproachFeedCmd(const char* v, AuthenticationLevel, Channel& o) {
         if (v && *v) { float f = atof(v); if (f >= 5.0f && f <= 1000.0f) { _xApproachFeed = _zApproachFeed = f; saveTrimNvs(); } }
         log_info_to(o, "DRO approach_feed = F" << String(_xApproachFeed, 1).c_str()); return Error::Ok;
     }
@@ -271,4 +339,5 @@ UserCommand dro_preload_cmd(nullptr, "DRO/Preload", cmd_dro_preload, nullptr);
 }
 void dro_report_status(LogStream& msg) { if (s_dro) s_dro->status_report_stream(msg); }
 void dro_poll() { if (s_dro) s_dro->poll(); }
+void dro_on_line_start(const float* startMpos, const float* targetMpos, AxisMask axisWords, uint8_t motionMode) { if (s_dro) s_dro->onLineStart(startMpos, targetMpos, axisWords, motionMode); }
 void dro_on_line_end(const float* targetMpos, AxisMask axisWords, uint8_t motionMode) { if (s_dro) s_dro->onLineEnd(targetMpos, axisWords, motionMode); }
