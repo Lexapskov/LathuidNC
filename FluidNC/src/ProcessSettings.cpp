@@ -1371,6 +1371,11 @@ Error execute_line(const char* line, Channel& channel, AuthenticationLevel auth_
     bool needs_context = line_needs_protocol_context(line);
 
     if (!on_protocol_task) {
+        // At an M0 pause the protocol task is blocked, so a queued line would wait
+        // for cycle start. $DRO/Wear moves nothing and has to run right now.
+        if (!needs_context && state_is(State::Hold) && strncasecmp(line, "$DRO/Wear", 9) == 0) {
+            return run_command_inline(line, channel, auth_level);
+        }
         // Called from the polling task.  One locked read: jc is nullptr when
         // no job is running, so this classification cannot race a nest/unnest.
         Channel* jc = Job::channel();

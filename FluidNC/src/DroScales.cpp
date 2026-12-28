@@ -74,7 +74,8 @@ private:
             } else {
                 _settleMode = 3; _trimSameDirX = _trimRevDirX = _trimSameDirZ = _trimRevDirZ = 0.0f;
             }
-            _xApproachFeed = p.getFloat("xaf", _xApproachFeed); _zApproachFeed = p.getFloat("zaf", _zApproachFeed); float pf = p.getFloat("prel", _preloadFactor); if (pf >= 0.60f && pf <= 1.00f) _preloadFactor = pf; float plf = p.getFloat("plf", _preloadFeed); if (plf >= 10.0f && plf <= 2000.0f) _preloadFeed = plf; uint8_t si = p.getUChar("sit", _settleIters); if (si >= 1 && si <= 5) _settleIters = si; p.end();
+            _xApproachFeed = p.getFloat("xaf", _xApproachFeed); _zApproachFeed = p.getFloat("zaf", _zApproachFeed); float pf = p.getFloat("prel", _preloadFactor); if (pf >= 0.60f && pf <= 1.00f) _preloadFactor = pf; float plf = p.getFloat("plf", _preloadFeed); if (plf >= 10.0f && plf <= 2000.0f) _preloadFeed = plf; uint8_t si = p.getUChar("sit", _settleIters); if (si >= 1 && si <= 5) _settleIters = si; _wearX = p.getFloat("wx", 0.0f);
+            p.end();
         }
 #endif
     }
@@ -360,6 +361,40 @@ public:
         log_info_to(o, "DRO adaptive trims reset to 0"); return Error::Ok;
     }
     Error setCalibratingCmd(const char* v, AuthenticationLevel, Channel&) { _calibrating = (v && atoi(v) != 0); return Error::Ok; }
+    float _wearX = 0.0f;  // sum of size corrections since the last X zeroing, mm (radius)
+    void saveWear() {
+#if defined(ESP32)
+        Preferences p;
+        if (p.begin("dro_trim", false)) { p.putFloat("wx", _wearX); p.end(); }
+#endif
+    }
+    // $DRO/Wear=X<delta>: shift the active work offset at an M0 pause. No motion.
+    Error wearCmd(const char* v, AuthenticationLevel, Channel& o) {
+        if (v && *v) {
+            if (!(state_is(State::Idle) || state_is(State::Hold)) || sys.step_control.executeHold || plan_get_current_block() != nullptr) return Error::IdleError;
+            if (v[0] != 'X' && v[0] != 'x') return Error::InvalidValue;
+            char* end = nullptr;
+            float d   = strtof(v + 1, &end);
+            if (end == v + 1 || *end || !std::isfinite(d) || std::fabs(d) > 0.5f) return Error::InvalidValue;
+            int64_t ticks = llroundf(d / _xRes);  // whole scale ticks, so the DRO matches exactly
+            d             = ticks * _xRes;
+            _inLineTrim   = true;  // keeps poll() away while the offset changes
+            readCounters();
+            auto ac = gc_state.modal.coord_select;
+            gc_state.coord_system[X_AXIS] += d;
+            _zeroTicksX += ticks;
+            _lastWcoX   = curWco(X_AXIS);
+            _prevScaleX = getScaleMmX();
+            coords[ac]->set(gc_state.coord_system);
+            gc_ngc_changed(ac);
+            gc_wco_changed();
+            _wearX += d;
+            saveWear();
+            _inLineTrim = false;
+        }
+        log_info_to(o, "DRO wear X=" << String(_wearX, 3).c_str());
+        return Error::Ok;
+    }
     Error zeroScalesCmd(const char* v, AuthenticationLevel, Channel& o) {
         readCounters(); float tx = 0.0f, tz = 0.0f; bool sx = false, sz = false;
         if (!v || !*v || strcasecmp(v, "ALL") == 0) { sx = sz = true; }
@@ -368,6 +403,7 @@ public:
         else return Error::InvalidValue;
                 if (sx) { _zeroTicksX = _accTicksX - (int64_t)llroundf(tx / _xRes); _lastWcoX = curWco(X_AXIS); }
         if (sz) { _zeroTicksZ = _accTicksZ - (int64_t)llroundf(tz / _zRes); if (Axes::_numberAxis > Z_AXIS) _lastWcoZ = curWco(Z_AXIS); }
+        if (sx) { _wearX = 0.0f; saveWear(); }
         _prevScaleX = getScaleMmX(); _prevScaleZ = getScaleMmZ(); _accumManualX = _accumManualZ = 0.0f; _manualDirty = false; _zeroSyncPending = false; _forceWcsSync = false; _refCheckNeeded = false;
         log_info_to(o, "[ZERO] X=" << String(getScaleMmX(), 3).c_str() << " Z=" << String(getScaleMmZ(), 3).c_str()); return Error::Ok;
     }
@@ -434,6 +470,8 @@ static Error cmd_dro_preload_feed(const char* v, AuthenticationLevel a, Channel&
 static Error cmd_dro_settle_iters(const char* v, AuthenticationLevel a, Channel& o) { return s_dro ? s_dro->setSettleItersCmd(v, a, o) : Error::Ok; }
 UserCommand dro_cal_flag_cmd(nullptr, "DRO/Calibrating", cmd_set_calibrating, nullptr);
 UserCommand dro_zero_cmd(nullptr, "DRO/Zero", cmd_dro_zero, nullptr);
+static Error cmd_dro_wear(const char* v, AuthenticationLevel a, Channel& o) { return s_dro ? s_dro->wearCmd(v, a, o) : Error::Ok; }
+UserCommand dro_wear_cmd(nullptr, "DRO/Wear", cmd_dro_wear, anyState, WG, false, false);
 UserCommand dro_stat_cmd(nullptr, "DRO/Status", cmd_dro_status, nullptr);
 UserCommand dro_feed_cmd(nullptr, "DRO/ApproachFeed", cmd_approach_feed, nullptr);
 UserCommand dro_reset_trim_cmd(nullptr, "DRO/ResetTrim", cmd_reset_trim, nullptr);
