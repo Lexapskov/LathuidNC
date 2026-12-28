@@ -153,7 +153,7 @@ public:
         if (_pcntX || _pcntZ) out << "|DRO:" << String(getScaleMmX(), 3).c_str() << "," << String(getScaleMmZ(), 3).c_str();
 #endif
     }
-    float _startScaleX = 0.0f, _startScaleZ = 0.0f, _startPreloadX = 0.0f, _startPreloadZ = 0.0f;
+    float _startScaleX = 0.0f, _startScaleZ = 0.0f, _startMposX = 0.0f, _startMposZ = 0.0f, _startPreloadX = 0.0f, _startPreloadZ = 0.0f;
     bool _startRevX = false, _startRevZ = false;
     void onLineStart(const float* startMpos, const float* targetMpos, AxisMask axisWords, uint8_t) {
 #if defined(ESP32)
@@ -163,7 +163,7 @@ public:
         if (_settleMode == 3) return;
         protocol_buffer_synchronize(); if (sys.abort()) return;
         readCounters();
-        _startScaleX = getScaleMmX(); _startScaleZ = getScaleMmZ();
+        _startScaleX = getScaleMmX(); _startScaleZ = getScaleMmZ(); _startMposX = startMpos[X_AXIS]; _startMposZ = (Axes::_numberAxis > Z_AXIS) ? startMpos[Z_AXIS] : 0.0f;
         _inLineTrim = true;
         auto preloadAxis = [&](uint8_t ax, float sMpos, float tMpos, float res, float appFeed, float tRev, int8_t lDir, bool& outRev, float& outPreload) {
             if (!(axisWords & (1 << ax))) return;
@@ -252,16 +252,24 @@ public:
         }
         readCounters();
         if (hasX) {
-            float actX = std::fabs((tgtWposX - getScaleMmX()) - err0X) + _startPreloadX;
-            float slackX = std::max(0.0f, std::min(1.5f, (std::fabs(totalMX) + _startPreloadX) - actX));
-            if (isRevX && slackX > 0.001f) { _trimRevDirX = 0.8f * _trimRevDirX + 0.2f * slackX; _trimDirty = true; }
+            float cmdMoveX = std::fabs(targetMpos[X_AXIS] - _startMposX);
+            float scaleMoveX = std::fabs(getScaleMmX() - _startScaleX);
+            float slackX = std::max(0.0f, std::min(1.5f, (cmdMoveX + _startPreloadX) - scaleMoveX));
+            if (isRevX && cmdMoveX > _xRes && slackX > 0.001f) {
+                _trimRevDirX = (_trimRevDirX <= 0.001f) ? slackX : (0.7f * _trimRevDirX + 0.3f * slackX);
+                _trimDirty = true;
+            }
             if (dirX != 0) _lastDirX = dirX;
             set_steps(X_AXIS, motor_pos_to_steps(targetMpos[X_AXIS], X_AXIS));
         }
         if (hasZ) {
-            float actZ = std::fabs((tgtWposZ - getScaleMmZ()) - err0Z) + _startPreloadZ;
-            float slackZ = std::max(0.0f, std::min(1.5f, (std::fabs(totalMZ) + _startPreloadZ) - actZ));
-            if (isRevZ && slackZ > 0.001f) { _trimRevDirZ = 0.8f * _trimRevDirZ + 0.2f * slackZ; _trimDirty = true; }
+            float cmdMoveZ = std::fabs(targetMpos[Z_AXIS] - _startMposZ);
+            float scaleMoveZ = std::fabs(getScaleMmZ() - _startScaleZ);
+            float slackZ = std::max(0.0f, std::min(1.5f, (cmdMoveZ + _startPreloadZ) - scaleMoveZ));
+            if (isRevZ && cmdMoveZ > _zRes && slackZ > 0.001f) {
+                _trimRevDirZ = (_trimRevDirZ <= 0.001f) ? slackZ : (0.7f * _trimRevDirZ + 0.3f * slackZ);
+                _trimDirty = true;
+            }
             if (dirZ != 0) _lastDirZ = dirZ;
             set_steps(Z_AXIS, motor_pos_to_steps(targetMpos[Z_AXIS], Z_AXIS));
         }
