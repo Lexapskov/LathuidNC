@@ -1810,6 +1810,8 @@ Error gc_execute_line(const char* input_line, Channel& channel) {
         pl_data->spindle        = gc_state.modal.spindle;
         pl_data->coolant        = gc_state.modal.coolant;
         bool  cancelledInflight = false;
+                extern void dro_record_jog_dir(const float* startMpos, const float* targetMpos, AxisMask axisWords);
+        dro_record_jog_dir(gc_state.position, gc_block.values.xyz, axis_words);
         Error status            = jog_execute(pl_data, &gc_block, &cancelledInflight);
         if (status == Error::Ok && !cancelledInflight) {
             copyAxes(gc_state.position, gc_block.values.xyz);
