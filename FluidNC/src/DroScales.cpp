@@ -20,7 +20,7 @@ namespace {
 class DroScales : public ConfigurableModule, public Module {
 private:
     Pin _xAPin, _xBPin, _zAPin, _zBPin;
-    float _xRes = 0.005f, _zRes = 0.005f, _xApproachFeed = 50.0f, _zApproachFeed = 50.0f;
+    float _xRes = 0.005f, _zRes = 0.005f, _xApproachFeed = 50.0f, _zApproachFeed = 50.0f, _preloadFactor = 0.75f;
     bool _xInvert = false, _zInvert = false, _wasMoving = false, _calibrating = false, _inLineTrim = false, _manualDirty = false, _zeroSyncPending = false, _forceWcsSync = false, _nvsSavePending = false, _persistTrim = true, _trimDirty = false;
     uint8_t _settleMode = 0;
     float _trimSameDirX = 0.0f, _trimRevDirX = 0.0f, _trimSameDirZ = 0.0f, _trimRevDirZ = 0.0f;
@@ -74,7 +74,7 @@ private:
             } else {
                 _settleMode = 3; _trimSameDirX = _trimRevDirX = _trimSameDirZ = _trimRevDirZ = 0.0f;
             }
-            _xApproachFeed = p.getFloat("xaf", _xApproachFeed); _zApproachFeed = p.getFloat("zaf", _zApproachFeed); p.end();
+            _xApproachFeed = p.getFloat("xaf", _xApproachFeed); _zApproachFeed = p.getFloat("zaf", _zApproachFeed); float pf = p.getFloat("prel", _preloadFactor); if (pf >= 0.60f && pf <= 1.00f) _preloadFactor = pf; p.end();
         }
 #endif
     }
@@ -86,7 +86,7 @@ private:
             p.putUChar("smode", _persistTrim ? _settleMode : 3);
             p.putFloat("sx", _persistTrim ? _trimSameDirX : 0.0f); p.putFloat("rx", _persistTrim ? _trimRevDirX : 0.0f);
             p.putFloat("sz", _persistTrim ? _trimSameDirZ : 0.0f); p.putFloat("rz", _persistTrim ? _trimRevDirZ : 0.0f);
-            p.putFloat("xaf", _xApproachFeed); p.putFloat("zaf", _zApproachFeed); p.end(); _trimDirty = false;
+            p.putFloat("xaf", _xApproachFeed); p.putFloat("zaf", _zApproachFeed); p.putFloat("prel", _preloadFactor); p.end(); _trimDirty = false;
         }
 #endif
     }
@@ -112,7 +112,7 @@ public:
     void group(Configuration::HandlerBase& h) override {
         h.item("x_a_pin", _xAPin); h.item("x_b_pin", _xBPin); h.item("x_resolution", _xRes, 0.0001f, 0.1f); h.item("x_invert", _xInvert);
         h.item("z_a_pin", _zAPin); h.item("z_b_pin", _zBPin); h.item("z_resolution", _zRes, 0.0001f, 0.1f); h.item("z_invert", _zInvert);
-        h.item("x_approach_feed", _xApproachFeed, 5.0f, 1000.0f); h.item("z_approach_feed", _zApproachFeed, 5.0f, 1000.0f);
+        h.item("x_approach_feed", _xApproachFeed, 5.0f, 1000.0f); h.item("z_approach_feed", _zApproachFeed, 5.0f, 1000.0f); h.item("preload_factor", _preloadFactor, 0.60f, 1.00f);
     }
     void init() override {
         loadTrimNvs();
@@ -173,7 +173,7 @@ public:
             float targetWpos = tgtMpos - wco, err0 = targetWpos - getScaleFn();
             if (std::fabs(err0) <= res || std::fabs(err0) > 2.0f) { if (std::fabs(err0) > 0.0001f) lDir = (err0 > 0.0f) ? 1 : -1; return; }
             int8_t dir = (err0 > 0.0f) ? 1 : -1; bool isRev = (lDir != 0 && dir != lDir);
-            float pred = isRev ? (0.75f * tRev) : 0.0f, totalM = 0.0f; uint32_t t0 = millis();
+            float pred = isRev ? (_preloadFactor * tRev) : 0.0f, totalM = 0.0f; uint32_t t0 = millis();
             float trimFeed = std::min(appFeed, 18.0f);
             for (int iter = 0; iter < 5 && (millis() - t0) < 2000; iter++) {
                 readCounters(); float err = targetWpos - getScaleFn();
@@ -234,10 +234,19 @@ public:
         if (v && *v) { _persistTrim = (atoi(v) != 0); saveTrimNvs(true); }
         log_info_to(o, "DRO persist = " << (_persistTrim ? "1" : "0")); return Error::Ok;
     }
+    Error setPreloadCmd(const char* v, AuthenticationLevel, Channel& o) {
+        if (v && *v) {
+            float pf = atof(v);
+            if (pf < 0.60f || pf > 1.00f) return Error::InvalidValue;
+            _preloadFactor = pf;
+            saveTrimNvs();
+        }
+        log_info_to(o, "DRO preload = " << String(_preloadFactor, 2).c_str()); return Error::Ok;
+    }
     Error reportDroStatus(const char*, AuthenticationLevel, Channel& o) {
         readCounters(); log_info_to(o, "DRO X=" << String(getScaleMmX(), 3).c_str() << " (" << String(_trimSameDirX, 3).c_str() << "/" << String(_trimRevDirX, 3).c_str()
             << ") F" << String(_xApproachFeed, 0).c_str() << " Z=" << String(getScaleMmZ(), 3).c_str() << " (" << String(_trimSameDirZ, 3).c_str() << "/" << String(_trimRevDirZ, 3).c_str()
-            << ") F" << String(_zApproachFeed, 0).c_str() << " Settle=" << settleModeStr() << " Persist=" << (_persistTrim ? "1" : "0")); return Error::Ok;
+            << ") F" << String(_zApproachFeed, 0).c_str() << " Settle=" << settleModeStr() << " Persist=" << (_persistTrim ? "1" : "0") << " Preload=" << String(_preloadFactor, 2).c_str()); return Error::Ok;
     }
 };
 class DroPoller : public Module { public: DroPoller(const char* n) : Module(n) {} void poll() override { if (s_dro) s_dro->poll(); } void status_report(Channel& o) override { if (s_dro) s_dro->status_report(o); } };
@@ -250,6 +259,7 @@ static Error cmd_approach_feed(const char* v, AuthenticationLevel a, Channel& o)
 static Error cmd_reset_trim(const char* v, AuthenticationLevel a, Channel& o) { return s_dro ? s_dro->resetTrimCmd(v, a, o) : Error::Ok; }
 static Error cmd_dro_settle(const char* v, AuthenticationLevel a, Channel& o) { return s_dro ? s_dro->setSettleModeCmd(v, a, o) : Error::Ok; }
 static Error cmd_dro_persist(const char* v, AuthenticationLevel a, Channel& o) { return s_dro ? s_dro->setPersistCmd(v, a, o) : Error::Ok; }
+static Error cmd_dro_preload(const char* v, AuthenticationLevel a, Channel& o) { return s_dro ? s_dro->setPreloadCmd(v, a, o) : Error::Ok; }
 UserCommand dro_cal_flag_cmd(nullptr, "DRO/Calibrating", cmd_set_calibrating, nullptr);
 UserCommand dro_zero_cmd(nullptr, "DRO/Zero", cmd_dro_zero, anyState, WG, false, false);
 UserCommand dro_stat_cmd(nullptr, "DRO/Status", cmd_dro_status, nullptr);
@@ -257,6 +267,7 @@ UserCommand dro_feed_cmd(nullptr, "DRO/ApproachFeed", cmd_approach_feed, nullptr
 UserCommand dro_reset_trim_cmd(nullptr, "DRO/ResetTrim", cmd_reset_trim, nullptr);
 UserCommand dro_settle_cmd(nullptr, "DRO/Settle", cmd_dro_settle, nullptr);
 UserCommand dro_persist_cmd(nullptr, "DRO/Persist", cmd_dro_persist, nullptr);
+UserCommand dro_preload_cmd(nullptr, "DRO/Preload", cmd_dro_preload, nullptr);
 }
 void dro_report_status(LogStream& msg) { if (s_dro) s_dro->status_report_stream(msg); }
 void dro_poll() { if (s_dro) s_dro->poll(); }
