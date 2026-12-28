@@ -2125,11 +2125,7 @@ Error gc_execute_line(const char* input_line, Channel& channel) {
                 extern void dro_on_line_start(const float* startMpos, const float* targetMpos, AxisMask axisWords, uint8_t motionMode);
                 dro_on_line_start(gc_state.position, gc_block.values.xyz, axis_words, static_cast<uint8_t>(gc_state.modal.motion));
             }
-            if (!state_is(State::CheckMode) && gc_state.modal.motion != Motion::ProbeToward && gc_state.modal.motion != Motion::ProbeTowardNoError &&
-                gc_state.modal.motion != Motion::ProbeAway && gc_state.modal.motion != Motion::ProbeAwayNoError) {
-                extern void dro_on_line_start(const float* startMpos, const float* targetMpos, AxisMask axisWords, uint8_t motionMode);
-                dro_on_line_start(gc_state.position, gc_block.values.xyz, axis_words, static_cast<uint8_t>(gc_state.modal.motion));
-            }
+            
             GCUpdatePos gc_update_pos = GCUpdatePos::Target;
             if (gc_state.modal.motion == Motion::Linear) {
                 if (clustered_spindle_speeds.size() > 1) {
