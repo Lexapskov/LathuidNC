@@ -72,7 +72,7 @@ private:
                 _trimSameDirX = p.getFloat("sx", 0.0f); _trimRevDirX = p.getFloat("rx", 0.0f);
                 _trimSameDirZ = p.getFloat("sz", 0.0f); _trimRevDirZ = p.getFloat("rz", 0.0f);
             } else {
-                _settleMode = 0; _trimSameDirX = _trimRevDirX = _trimSameDirZ = _trimRevDirZ = 0.0f;
+                _settleMode = 3; _trimSameDirX = _trimRevDirX = _trimSameDirZ = _trimRevDirZ = 0.0f;
             }
             _xApproachFeed = p.getFloat("xaf", _xApproachFeed); _zApproachFeed = p.getFloat("zaf", _zApproachFeed); p.end();
         }
@@ -83,7 +83,7 @@ private:
         if (!_persistTrim && !force) return;
         Preferences p; if (p.begin("dro_trim", false)) {
             p.putBool("pers", _persistTrim);
-            p.putUChar("smode", _persistTrim ? _settleMode : 0);
+            p.putUChar("smode", _persistTrim ? _settleMode : 3);
             p.putFloat("sx", _persistTrim ? _trimSameDirX : 0.0f); p.putFloat("rx", _persistTrim ? _trimRevDirX : 0.0f);
             p.putFloat("sz", _persistTrim ? _trimSameDirZ : 0.0f); p.putFloat("rz", _persistTrim ? _trimRevDirZ : 0.0f);
             p.putFloat("xaf", _xApproachFeed); p.putFloat("zaf", _zApproachFeed); p.end(); _trimDirty = false;
