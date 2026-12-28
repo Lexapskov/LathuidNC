@@ -132,9 +132,9 @@ public:
             if (_wasMoving) { if (_idleSettleStartMs == 0) _idleSettleStartMs = now; else if (now - _idleSettleStartMs >= 200) { _wasMoving = false; _prevScaleX = curX; _prevScaleZ = curZ; if (_trimDirty && _persistTrim) saveTrimNvs(); } }
             else {
                 float dmx = curX - _prevScaleX, dmz = curZ - _prevScaleZ;
-                if (std::fabs(dmx) > 0.015f || std::fabs(dmz) > 0.015f) {
-                    if (dmx > 0.015f) _lastDirX = 1; else if (dmx < -0.015f) _lastDirX = -1;
-                    if (dmz > 0.015f) _lastDirZ = 1; else if (dmz < -0.015f) _lastDirZ = -1;
+                if (std::fabs(dmx) > 0.035f || std::fabs(dmz) > 0.035f) {
+                    if (dmx > 0.035f) _lastDirX = 1; else if (dmx < -0.035f) _lastDirX = -1;
+                    if (dmz > 0.035f) _lastDirZ = 1; else if (dmz < -0.035f) _lastDirZ = -1;
                     _accumManualX += dmx; _accumManualZ += dmz; _prevScaleX = curX; _prevScaleZ = curZ; _manualMoveMs = now; _manualDirty = true;
                 } else if (_manualDirty && (now - _manualMoveMs >= 250)) {
                     _manualDirty = false; applyManualDeltaToMotors(_accumManualX, _accumManualZ); _accumManualX = _accumManualZ = 0.0f; syncActiveWcsToScales();
@@ -290,8 +290,8 @@ public:
         else if (v[0] == 'X' || v[0] == 'x') { sx = true; if (v[1] == '=') tx = atof(v + 2); }
         else if (v[0] == 'Z' || v[0] == 'z') { sz = true; if (v[1] == '=') tz = atof(v + 2); }
         else return Error::InvalidValue;
-        if (sx) _zeroTicksX = _accTicksX - (int64_t)llroundf(tx / _xRes);
-        if (sz) _zeroTicksZ = _accTicksZ - (int64_t)llroundf(tz / _zRes);
+                if (sx) { _zeroTicksX = _accTicksX - (int64_t)llroundf(tx / _xRes); _lastWcoX = curWco(X_AXIS); }
+        if (sz) { _zeroTicksZ = _accTicksZ - (int64_t)llroundf(tz / _zRes); if (Axes::_numberAxis > Z_AXIS) _lastWcoZ = curWco(Z_AXIS); }
         _prevScaleX = getScaleMmX(); _prevScaleZ = getScaleMmZ(); _accumManualX = _accumManualZ = 0.0f; _manualDirty = false; _zeroSyncPending = false; _forceWcsSync = false;
         log_info_to(o, "[ZERO] X=" << String(getScaleMmX(), 3).c_str() << " Z=" << String(getScaleMmZ(), 3).c_str()); return Error::Ok;
     }
