@@ -292,7 +292,7 @@ public:
         else return Error::InvalidValue;
         if (sx) _zeroTicksX = _accTicksX - (int64_t)llroundf(tx / _xRes);
         if (sz) _zeroTicksZ = _accTicksZ - (int64_t)llroundf(tz / _zRes);
-        _prevScaleX = getScaleMmX(); _prevScaleZ = getScaleMmZ(); _accumManualX = _accumManualZ = 0.0f; _manualDirty = false; _zeroSyncPending = false; _forceWcsSync = true;
+        _prevScaleX = getScaleMmX(); _prevScaleZ = getScaleMmZ(); _accumManualX = _accumManualZ = 0.0f; _manualDirty = false; _zeroSyncPending = false; _forceWcsSync = false;
         log_info_to(o, "[ZERO] X=" << String(getScaleMmX(), 3).c_str() << " Z=" << String(getScaleMmZ(), 3).c_str()); return Error::Ok;
     }
     Error setSettleModeCmd(const char* v, AuthenticationLevel, Channel& o) {
@@ -357,7 +357,7 @@ static Error cmd_dro_preload(const char* v, AuthenticationLevel a, Channel& o) {
 static Error cmd_dro_preload_feed(const char* v, AuthenticationLevel a, Channel& o) { return s_dro ? s_dro->setPreloadFeedCmd(v, a, o) : Error::Ok; }
 static Error cmd_dro_settle_iters(const char* v, AuthenticationLevel a, Channel& o) { return s_dro ? s_dro->setSettleItersCmd(v, a, o) : Error::Ok; }
 UserCommand dro_cal_flag_cmd(nullptr, "DRO/Calibrating", cmd_set_calibrating, nullptr);
-UserCommand dro_zero_cmd(nullptr, "DRO/Zero", cmd_dro_zero, anyState, WG, false, false);
+UserCommand dro_zero_cmd(nullptr, "DRO/Zero", cmd_dro_zero, nullptr);
 UserCommand dro_stat_cmd(nullptr, "DRO/Status", cmd_dro_status, nullptr);
 UserCommand dro_feed_cmd(nullptr, "DRO/ApproachFeed", cmd_approach_feed, nullptr);
 UserCommand dro_reset_trim_cmd(nullptr, "DRO/ResetTrim", cmd_reset_trim, nullptr);
