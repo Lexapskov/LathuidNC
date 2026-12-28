@@ -179,7 +179,7 @@ public:
             float p[MAX_N_AXIS], t[MAX_N_AXIS]; steps_t c[MAX_N_AXIS];
             get_steps(c); steps_to_mpos(p, c); memcpy(t, p, sizeof(p)); t[ax] += takeUp;
             mc_linear(t, &pl, p); protocol_buffer_synchronize();
-            set_steps(ax, motor_pos_to_steps(sMpos, ax));
+            set_steps(static_cast<axis_t>(ax), motor_pos_to_steps(sMpos, static_cast<axis_t>(ax)));
             plan_sync_position(); gc_sync_position();
         };
         if (_pcntX) preloadAxis(X_AXIS, startMpos[X_AXIS], targetMpos[X_AXIS], _xRes, _xApproachFeed, _trimRevDirX, _lastDirX, _startRevX, _startPreloadX);
