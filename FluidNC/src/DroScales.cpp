@@ -8,6 +8,7 @@
 #include "GCode.h"
 #include "Report.h"
 #include "Settings.h"
+#include "Serial.h"  // allChannels
 #include "Machine/MachineConfig.h"
 #include <cmath>
 #if defined(ESP32)
@@ -124,7 +125,7 @@ public:
     }
     void poll() override {
 #if defined(ESP32)
-        if (_forceWcsSync) { _forceWcsSync = false; _refCheckNeeded = false; applyRamWcsToScales(state_is(State::Idle)); } if (_nvsSavePending && state_is(State::Idle)) { _nvsSavePending = false; auto ac = gc_state.modal.coord_select; coords[ac]->set(gc_state.coord_system); gc_ngc_changed(ac); } if ((!_pcntX && !_pcntZ) || _calibrating || _inLineTrim) return;
+        if (_forceWcsSync) { _forceWcsSync = false; _refCheckNeeded = false; applyRamWcsToScales(state_is(State::Idle)); } if (_nvsSavePending && state_is(State::Idle)) { _nvsSavePending = false; auto ac = gc_state.modal.coord_select; coords[ac]->set(gc_state.coord_system); gc_ngc_changed(ac); storeWear(); } if ((!_pcntX && !_pcntZ) || _calibrating || _inLineTrim) return;
         uint32_t now = millis(); if (now - _lastPollMs < 40) return; _lastPollMs = now;
         trackExternalWco(); readCounters(); float curX = getScaleMmX(), curZ = getScaleMmZ();
         if (state_is(State::Cycle) || state_is(State::Jog)) {
@@ -362,6 +363,15 @@ public:
     }
     Error setCalibratingCmd(const char* v, AuthenticationLevel, Channel&) { _calibrating = (v && atoi(v) != 0); return Error::Ok; }
     float _wearX = 0.0f;  // sum of size corrections since the last X zeroing, mm (radius)
+    float _wearPending = 0.0f, _wearExpected = 0.0f;  // not yet saved to NVS
+    // Runs on the protocol task in Idle, where the buffer sync inside set() cannot block
+    void storeWear() {
+        if (_wearPending == 0.0f) return;
+        // Stop/reset before this point reloads the old offset: drop the correction from the sum
+        if (std::fabs(gc_state.coord_system[X_AXIS] - _wearExpected) > 0.0001f) _wearX -= _wearPending;
+        _wearPending = 0.0f;
+        saveWear();
+    }
     void saveWear() {
 #if defined(ESP32)
         Preferences p;
@@ -385,11 +395,13 @@ public:
             _zeroTicksX += ticks;
             _lastWcoX   = curWco(X_AXIS);
             _prevScaleX = getScaleMmX();
-            coords[ac]->set(gc_state.coord_system);
-            gc_ngc_changed(ac);
-            gc_wco_changed();
+            // This runs on the polling task. coords->set() and gc_wco_changed() sync the
+            // planner, which at a pause never returns: only notify here, save in poll().
+            allChannels.notifyWco();
             _wearX += d;
-            saveWear();
+            _wearPending += d;
+            _wearExpected   = gc_state.coord_system[X_AXIS];
+            _nvsSavePending = true;
             _inLineTrim = false;
         }
         log_info_to(o, "DRO wear X=" << String(_wearX, 3).c_str());
@@ -403,7 +415,7 @@ public:
         else return Error::InvalidValue;
                 if (sx) { _zeroTicksX = _accTicksX - (int64_t)llroundf(tx / _xRes); _lastWcoX = curWco(X_AXIS); }
         if (sz) { _zeroTicksZ = _accTicksZ - (int64_t)llroundf(tz / _zRes); if (Axes::_numberAxis > Z_AXIS) _lastWcoZ = curWco(Z_AXIS); }
-        if (sx) { _wearX = 0.0f; saveWear(); }
+        if (sx) { _wearX = _wearPending = 0.0f; saveWear(); }
         _prevScaleX = getScaleMmX(); _prevScaleZ = getScaleMmZ(); _accumManualX = _accumManualZ = 0.0f; _manualDirty = false; _zeroSyncPending = false; _forceWcsSync = false; _refCheckNeeded = false;
         log_info_to(o, "[ZERO] X=" << String(getScaleMmX(), 3).c_str() << " Z=" << String(getScaleMmZ(), 3).c_str()); return Error::Ok;
     }
