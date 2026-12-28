@@ -147,12 +147,18 @@ public:
     }
     void status_report(Channel& out) override {
 #if defined(ESP32)
-        if (_pcntX || _pcntZ) out << "|DRO:" << String(getScaleMmX(), 3).c_str() << "," << String(getScaleMmZ(), 3).c_str();
+        if (_pcntX || _pcntZ) {
+            out << "|DRO:" << String(getScaleMmX(), 3).c_str() << "," << String(getScaleMmZ(), 3).c_str();
+            if (_refCheckNeeded) out << "|RefCheck:1";
+        }
 #endif
     }
     void status_report_stream(LogStream& out) {
 #if defined(ESP32)
-        if (_pcntX || _pcntZ) out << "|DRO:" << String(getScaleMmX(), 3).c_str() << "," << String(getScaleMmZ(), 3).c_str();
+        if (_pcntX || _pcntZ) {
+            out << "|DRO:" << String(getScaleMmX(), 3).c_str() << "," << String(getScaleMmZ(), 3).c_str();
+            if (_refCheckNeeded) out << "|RefCheck:1";
+        }
 #endif
     }
     float _startScaleX = 0.0f, _startScaleZ = 0.0f, _startMposX = 0.0f, _startMposZ = 0.0f, _startPreloadX = 0.0f, _startPreloadZ = 0.0f;
@@ -328,7 +334,7 @@ public:
                 float scaleMoveX = std::fabs(getScaleMmX() - _startScaleX);
                 float motorTravelX = cmdMoveX + _startPreloadX + std::fabs(totalMX);
                 float slackX = std::max(0.0f, std::min(1.5f, motorTravelX - scaleMoveX));
-                if (isRevX && cmdMoveX > _xRes && slackX > 0.001f) {
+                if (isRevX && cmdMoveX > _xRes && scaleMoveX > 2.0f * _xRes && scaleMoveX >= 0.5f * cmdMoveX && slackX > 0.001f) {
                     _trimRevDirX = (_trimRevDirX <= 0.001f) ? slackX : (0.7f * _trimRevDirX + 0.3f * slackX);
                     _trimDirty = true;
                 }
@@ -342,7 +348,7 @@ public:
                 float scaleMoveZ = std::fabs(getScaleMmZ() - _startScaleZ);
                 float motorTravelZ = cmdMoveZ + _startPreloadZ + std::fabs(totalMZ);
                 float slackZ = std::max(0.0f, std::min(1.5f, motorTravelZ - scaleMoveZ));
-                if (isRevZ && cmdMoveZ > _zRes && slackZ > 0.001f) {
+                if (isRevZ && cmdMoveZ > _zRes && scaleMoveZ > 2.0f * _zRes && scaleMoveZ >= 0.5f * cmdMoveZ && slackZ > 0.001f) {
                     _trimRevDirZ = (_trimRevDirZ <= 0.001f) ? slackZ : (0.7f * _trimRevDirZ + 0.3f * slackZ);
                     _trimDirty = true;
                 }
@@ -461,6 +467,7 @@ public:
         }
         log_info_to(o, "DRO settle_iters = " << (int)_settleIters); return Error::Ok;
     }
+    void clearRefCheck() { _refCheckNeeded = false; }
     Error reportDroStatus(const char*, AuthenticationLevel, Channel& o) {
         readCounters(); log_info_to(o, "DRO X=" << String(getScaleMmX(), 3).c_str() << " (" << String(_trimSameDirX, 3).c_str() << "/" << String(_trimRevDirX, 3).c_str()
             << ") F" << String(_xApproachFeed, 0).c_str() << " Z=" << String(getScaleMmZ(), 3).c_str() << " (" << String(_trimSameDirZ, 3).c_str() << "/" << String(_trimRevDirZ, 3).c_str()
@@ -484,7 +491,9 @@ UserCommand dro_cal_flag_cmd(nullptr, "DRO/Calibrating", cmd_set_calibrating, nu
 UserCommand dro_zero_cmd(nullptr, "DRO/Zero", cmd_dro_zero, nullptr);
 static Error cmd_dro_wear(const char* v, AuthenticationLevel a, Channel& o) { return s_dro ? s_dro->wearCmd(v, a, o) : Error::Ok; }
 UserCommand dro_wear_cmd(nullptr, "DRO/Wear", cmd_dro_wear, anyState, WG, false, false);
+static Error cmd_dro_ref_ok(const char*, AuthenticationLevel, Channel& o) { if (s_dro) { s_dro->clearRefCheck(); log_info_to(o, "DRO ref_check cleared"); } return Error::Ok; }
 UserCommand dro_stat_cmd(nullptr, "DRO/Status", cmd_dro_status, nullptr);
+UserCommand dro_ref_ok_cmd(nullptr, "DRO/RefOk", cmd_dro_ref_ok, nullptr);
 UserCommand dro_feed_cmd(nullptr, "DRO/ApproachFeed", cmd_approach_feed, nullptr);
 UserCommand dro_reset_trim_cmd(nullptr, "DRO/ResetTrim", cmd_reset_trim, nullptr);
 UserCommand dro_settle_cmd(nullptr, "DRO/Settle", cmd_dro_settle, nullptr);
