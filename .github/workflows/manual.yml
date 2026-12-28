@@ -1,4 +1,4 @@
-﻿name: FluidNC Release Builder
+name: FluidNC Release Builder
 
 on:
   push:
@@ -62,8 +62,7 @@ jobs:
     - name: Create release
       uses: softprops/action-gh-release@v2
       with:
-          body_path: RELEASE_NOTES.md
-          draft: false
+        body_path: RELEASE_NOTES.md
         tag_name: ${{ steps.version.outputs.TAG }}
         files: |
           release/*.bin
