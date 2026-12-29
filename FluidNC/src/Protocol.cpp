@@ -1292,6 +1292,7 @@ static void protocol_manage_spindle() {
 // The system will enter this loop, create local variables for suspend tasks, and return to
 // whatever function that invoked the suspend, resuming normal operation.
 static void protocol_exec_rt_suspend() {
+    extern void dro_read();
     config->_parking->setup();
 
     if (spindle->isRateAdjusted()) {
@@ -1299,6 +1300,7 @@ static void protocol_exec_rt_suspend() {
     }
 
     while (sys.suspend().value) {
+        dro_read();  // keep the DRO current during a pause
         if (sys.abort()) {
             return;
         }

@@ -50,17 +50,25 @@ private:
         return true;
     }
 #endif
+public:
+    // Only the protocol task (core 1) touches the counters. Calls from the WiFi core do nothing.
     void readCounters() {
 #if defined(ESP32)
-        if (_pcntX) { int c = 0; pcnt_unit_get_count(_pcntX, &c); int d = c - _prevCountX; _prevCountX = c; if (std::abs(c) > 20000) { pcnt_unit_clear_count(_pcntX); _prevCountX = 0; } _accTicksX += _xInvert ? -d : d; }
-        if (_pcntZ) { int c = 0; pcnt_unit_get_count(_pcntZ, &c); int d = c - _prevCountZ; _prevCountZ = c; if (std::abs(c) > 20000) { pcnt_unit_clear_count(_pcntZ); _prevCountZ = 0; } _accTicksZ += _zInvert ? -d : d; }
+        if (xPortGetCoreID() == SUPPORT_TASK_CORE) return;
+        if (_pcntX) { int c = 0; pcnt_unit_get_count(_pcntX, &c); int d = c - _prevCountX; _prevCountX = c; if (d > 15000) d -= 30000; else if (d < -15000) d += 30000; _accTicksX += _xInvert ? -d : d; }
+        if (_pcntZ) { int c = 0; pcnt_unit_get_count(_pcntZ, &c); int d = c - _prevCountZ; _prevCountZ = c; if (d > 15000) d -= 30000; else if (d < -15000) d += 30000; _accTicksZ += _zInvert ? -d : d; }
+        publish();
 #endif
     }
+private:
     float getScaleMmX() const { return (_accTicksX - _zeroTicksX) * _xRes; }
     float getScaleMmZ() const { return (_accTicksZ - _zeroTicksZ) * _zRes; }
+    // Ready numbers for the status report, which is built on the other core
+    volatile float _pubX = 0.0f, _pubZ = 0.0f;
+    void publish() { _pubX = getScaleMmX(); _pubZ = getScaleMmZ(); }
     float curWco(uint8_t ax) const { return gc_state.coord_system[ax] + gc_state.coord_offset[ax] + gc_state.tool_length_offset[ax]; }
     void recordWco() { _lastWcoX = curWco(X_AXIS); if (Axes::_numberAxis > Z_AXIS) _lastWcoZ = curWco(Z_AXIS); }
-    void trackExternalWco() { float wx = curWco(X_AXIS), wz = (Axes::_numberAxis > Z_AXIS) ? curWco(Z_AXIS) : 0.0f; bool cx = std::fabs(wx - _lastWcoX) > 0.0001f, cz = (Axes::_numberAxis > Z_AXIS) && (std::fabs(wz - _lastWcoZ) > 0.0001f); if (!cx && !cz) return; steps_t cs[MAX_N_AXIS]; float mpos[MAX_N_AXIS]; get_steps(cs); steps_to_mpos(mpos, cs); if (cx) { _zeroTicksX = _accTicksX - (int64_t)llroundf((mpos[X_AXIS] - wx) / _xRes); _lastWcoX = wx; _prevScaleX = getScaleMmX(); _refCheckNeeded = false; } if (cz) { _zeroTicksZ = _accTicksZ - (int64_t)llroundf((mpos[Z_AXIS] - wz) / _zRes); _lastWcoZ = wz; _prevScaleZ = getScaleMmZ(); _refCheckNeeded = false; } }
+    void trackExternalWco() { float wx = curWco(X_AXIS), wz = (Axes::_numberAxis > Z_AXIS) ? curWco(Z_AXIS) : 0.0f; bool cx = std::fabs(wx - _lastWcoX) > 0.0001f, cz = (Axes::_numberAxis > Z_AXIS) && (std::fabs(wz - _lastWcoZ) > 0.0001f); if (!cx && !cz) return; steps_t cs[MAX_N_AXIS]; float mpos[MAX_N_AXIS]; get_steps(cs); steps_to_mpos(mpos, cs); if (cx) { _zeroTicksX = _accTicksX - (int64_t)llroundf((mpos[X_AXIS] - wx) / _xRes); _lastWcoX = wx; _prevScaleX = getScaleMmX(); _refCheckNeeded = false; } if (cz) { _zeroTicksZ = _accTicksZ - (int64_t)llroundf((mpos[Z_AXIS] - wz) / _zRes); _lastWcoZ = wz; _prevScaleZ = getScaleMmZ(); _refCheckNeeded = false; } publish(); }
     const char* settleModeStr() const {
         switch (_settleMode) { case 1: return "FEED"; case 2: return "G1_1AX"; case 3: return "OFF"; default: return "ALL"; }
     }
@@ -123,7 +131,7 @@ public:
         recordWco(); if (okX || okZ) log_info("DRO Scales ready (X:" << (okX ? "OK" : "OFF") << " Z:" << (okZ ? "OK" : "OFF") << " FX" << _xApproachFeed << " FZ" << _zApproachFeed << ")");
 #endif
     }
-    void poll() override {
+    void service() {
 #if defined(ESP32)
         if (_forceWcsSync) { _forceWcsSync = false; _refCheckNeeded = false; applyRamWcsToScales(state_is(State::Idle)); } if (_nvsSavePending && state_is(State::Idle)) { _nvsSavePending = false; auto ac = gc_state.modal.coord_select; coords[ac]->set(gc_state.coord_system); gc_ngc_changed(ac); storeWear(); } if ((!_pcntX && !_pcntZ) || _calibrating || _inLineTrim) return;
         uint32_t now = millis(); if (now - _lastPollMs < 40) return; _lastPollMs = now;
@@ -148,7 +156,7 @@ public:
     void status_report(Channel& out) override {
 #if defined(ESP32)
         if (_pcntX || _pcntZ) {
-            out << "|DRO:" << String(getScaleMmX(), 3).c_str() << "," << String(getScaleMmZ(), 3).c_str();
+            out << "|DRO:" << String(_pubX, 3).c_str() << "," << String(_pubZ, 3).c_str();
             if (_refCheckNeeded) out << "|RefCheck:1";
         }
 #endif
@@ -156,7 +164,7 @@ public:
     void status_report_stream(LogStream& out) {
 #if defined(ESP32)
         if (_pcntX || _pcntZ) {
-            out << "|DRO:" << String(getScaleMmX(), 3).c_str() << "," << String(getScaleMmZ(), 3).c_str();
+            out << "|DRO:" << String(_pubX, 3).c_str() << "," << String(_pubZ, 3).c_str();
             if (_refCheckNeeded) out << "|RefCheck:1";
         }
 #endif
@@ -401,6 +409,7 @@ public:
             _zeroTicksX += ticks;
             _lastWcoX   = curWco(X_AXIS);
             _prevScaleX = getScaleMmX();
+            publish();
             // This runs on the polling task. coords->set() and gc_wco_changed() sync the
             // planner, which at a pause never returns: only notify here, save in poll().
             allChannels.notifyWco();
@@ -422,7 +431,7 @@ public:
                 if (sx) { _zeroTicksX = _accTicksX - (int64_t)llroundf(tx / _xRes); _lastWcoX = curWco(X_AXIS); }
         if (sz) { _zeroTicksZ = _accTicksZ - (int64_t)llroundf(tz / _zRes); if (Axes::_numberAxis > Z_AXIS) _lastWcoZ = curWco(Z_AXIS); }
         if (sx) { _wearX = _wearPending = 0.0f; saveWear(); }
-        _prevScaleX = getScaleMmX(); _prevScaleZ = getScaleMmZ(); _accumManualX = _accumManualZ = 0.0f; _manualDirty = false; _zeroSyncPending = false; _forceWcsSync = false; _refCheckNeeded = false;
+        publish(); _prevScaleX = getScaleMmX(); _prevScaleZ = getScaleMmZ(); _accumManualX = _accumManualZ = 0.0f; _manualDirty = false; _zeroSyncPending = false; _forceWcsSync = false; _refCheckNeeded = false;
         log_info_to(o, "[ZERO] X=" << String(getScaleMmX(), 3).c_str() << " Z=" << String(getScaleMmZ(), 3).c_str()); return Error::Ok;
     }
     Error setSettleModeCmd(const char* v, AuthenticationLevel, Channel& o) {
@@ -474,7 +483,7 @@ public:
             << ") F" << String(_zApproachFeed, 0).c_str() << " Settle=" << settleModeStr() << " Persist=" << (_persistTrim ? "1" : "0") << " Preload=" << String(_preloadFactor, 2).c_str() << (_refCheckNeeded ? " RefCheck=1" : "")); return Error::Ok;
     }
 };
-class DroPoller : public Module { public: DroPoller(const char* n) : Module(n) {} void poll() override { if (s_dro) s_dro->poll(); } void status_report(Channel& o) override { if (s_dro) s_dro->status_report(o); } };
+class DroPoller : public Module { public: DroPoller(const char* n) : Module(n) {} void status_report(Channel& o) override { if (s_dro) s_dro->status_report(o); } };
 ConfigurableModuleFactory::InstanceBuilder<DroScales> dro_module __attribute__((init_priority(110))) ("dro_scales");
 ModuleFactory::InstanceBuilder<DroPoller> dro_poller __attribute__((init_priority(111))) ("dro_poller");
 static Error cmd_dro_status(const char* v, AuthenticationLevel a, Channel& o) { return s_dro ? s_dro->reportDroStatus(v, a, o) : Error::Ok; }
@@ -503,7 +512,14 @@ UserCommand dro_preload_feed_cmd(nullptr, "DRO/PreloadFeed", cmd_dro_preload_fee
 UserCommand dro_settle_iters_cmd(nullptr, "DRO/SettleIters", cmd_dro_settle_iters, nullptr);
 }
 void dro_report_status(LogStream& msg) { if (s_dro) s_dro->status_report_stream(msg); }
-void dro_poll() { if (s_dro) s_dro->poll(); }
+void dro_poll() {
+#if defined(ESP32)
+    if (xPortGetCoreID() == SUPPORT_TASK_CORE) return;
+#endif
+    if (s_dro) s_dro->service();
+}
+// Counters only, for the pause loop: no offset or motor handling there
+void dro_read() { if (s_dro) s_dro->readCounters(); }
 void dro_on_line_start(const float* startMpos, const float* targetMpos, AxisMask axisWords, uint8_t motionMode) { if (s_dro) s_dro->onLineStart(startMpos, targetMpos, axisWords, motionMode); }
 void dro_on_line_end(const float* targetMpos, AxisMask axisWords, uint8_t motionMode) { if (s_dro) s_dro->onLineEnd(targetMpos, axisWords, motionMode); }
 void dro_record_jog_dir(const float* startMpos, const float* targetMpos, AxisMask axisWords) { if (s_dro) s_dro->recordJogDir(startMpos, targetMpos, axisWords); }
