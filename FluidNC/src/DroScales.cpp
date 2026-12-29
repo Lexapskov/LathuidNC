@@ -75,7 +75,7 @@ private:
             } else {
                 _settleMode = 3; _trimSameDirX = _trimRevDirX = _trimSameDirZ = _trimRevDirZ = 0.0f;
             }
-            _xApproachFeed = p.getFloat("xaf", _xApproachFeed); _zApproachFeed = p.getFloat("zaf", _zApproachFeed); float pf = p.getFloat("prel", _preloadFactor); if (pf >= 0.60f && pf <= 1.00f) _preloadFactor = pf; float plf = p.getFloat("plf", _preloadFeed); if (plf >= 10.0f && plf <= 2000.0f) _preloadFeed = plf; uint8_t si = p.getUChar("sit", _settleIters); if (si >= 1 && si <= 5) _settleIters = si; _wearX = p.getFloat("wx", 0.0f);
+            float pf = p.getFloat("prel", _preloadFactor); if (pf >= 0.60f && pf <= 1.00f) _preloadFactor = pf; float plf = p.getFloat("plf", _preloadFeed); if (plf >= 10.0f && plf <= 2000.0f) _preloadFeed = plf; uint8_t si = p.getUChar("sit", _settleIters); if (si >= 1 && si <= 5) _settleIters = si; _wearX = p.getFloat("wx", 0.0f);
             p.end();
         }
 #endif
@@ -88,7 +88,7 @@ private:
             p.putUChar("smode", _persistTrim ? _settleMode : 3);
             p.putFloat("sx", _persistTrim ? _trimSameDirX : 0.0f); p.putFloat("rx", _persistTrim ? _trimRevDirX : 0.0f);
             p.putFloat("sz", _persistTrim ? _trimSameDirZ : 0.0f); p.putFloat("rz", _persistTrim ? _trimRevDirZ : 0.0f);
-            p.putFloat("xaf", _xApproachFeed); p.putFloat("zaf", _zApproachFeed); p.putFloat("prel", _preloadFactor); p.putFloat("plf", _preloadFeed); p.putUChar("sit", _settleIters); p.end(); _trimDirty = false, _refCheckNeeded = false;
+            p.putFloat("prel", _preloadFactor); p.putFloat("plf", _preloadFeed); p.putUChar("sit", _settleIters); p.end(); _trimDirty = false, _refCheckNeeded = false;
         }
 #endif
     }
@@ -360,7 +360,7 @@ public:
         plan_sync_position(); gc_sync_position(); _inLineTrim = false; readCounters(); _prevScaleX = getScaleMmX(); _prevScaleZ = getScaleMmZ();
 #endif
     }    Error setApproachFeedCmd(const char* v, AuthenticationLevel, Channel& o) {
-        if (v && *v) { float f = atof(v); if (f >= 5.0f && f <= 1000.0f) { _xApproachFeed = _zApproachFeed = f; saveTrimNvs(); } }
+        if (v && *v) { float f = atof(v); if (f >= 5.0f && f <= 1000.0f) { _xApproachFeed = _zApproachFeed = f; } /* until restart: config.yaml wins at boot */ }
         log_info_to(o, "DRO approach_feed = F" << String(_xApproachFeed, 1).c_str()); return Error::Ok;
     }
     Error resetTrimCmd(const char*, AuthenticationLevel, Channel& o) {
