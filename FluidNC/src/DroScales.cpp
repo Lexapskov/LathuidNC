@@ -22,7 +22,7 @@ class DroScales : public ConfigurableModule, public Module {
 private:
     Pin _xAPin, _xBPin, _zAPin, _zBPin;
     float _xRes = 0.005f, _zRes = 0.005f, _xApproachFeed = 50.0f, _zApproachFeed = 50.0f, _preloadFactor = 0.75f, _preloadFeed = 150.0f;
-    bool _xInvert = false, _zInvert = false, _wasMoving = false, _calibrating = false, _inLineTrim = false, _manualDirty = false, _zeroSyncPending = false, _forceWcsSync = false, _nvsSavePending = false, _persistTrim = true, _trimDirty = false, _refCheckNeeded = false;
+    bool _xInvert = false, _zInvert = false, _wasMoving = false, _calibrating = false, _inLineTrim = false, _manualDirty = false, _nvsSavePending = false, _persistTrim = true, _trimDirty = false, _refCheckNeeded = false;
     uint8_t _settleMode = 0, _settleIters = 3;
     float _trimSameDirX = 0.0f, _trimRevDirX = 0.0f, _trimSameDirZ = 0.0f, _trimRevDirZ = 0.0f;
     int8_t _lastDirX = 0, _lastDirZ = 0;
@@ -133,7 +133,7 @@ public:
     }
     void service() {
 #if defined(ESP32)
-        if (_forceWcsSync) { _forceWcsSync = false; _refCheckNeeded = false; applyRamWcsToScales(state_is(State::Idle)); } if (_nvsSavePending && state_is(State::Idle)) { _nvsSavePending = false; auto ac = gc_state.modal.coord_select; coords[ac]->set(gc_state.coord_system); gc_ngc_changed(ac); storeWear(); } if ((!_pcntX && !_pcntZ) || _calibrating || _inLineTrim) return;
+        if (_nvsSavePending && state_is(State::Idle)) { _nvsSavePending = false; auto ac = gc_state.modal.coord_select; coords[ac]->set(gc_state.coord_system); gc_ngc_changed(ac); storeWear(); } if ((!_pcntX && !_pcntZ) || _calibrating || _inLineTrim) return;
         uint32_t now = millis(); if (now - _lastPollMs < 40) return; _lastPollMs = now;
         trackExternalWco(); readCounters(); float curX = getScaleMmX(), curZ = getScaleMmZ();
         if (state_is(State::Cycle) || state_is(State::Jog)) {
@@ -148,7 +148,7 @@ public:
                     _accumManualX += dmx; _accumManualZ += dmz; _prevScaleX = curX; _prevScaleZ = curZ; _manualMoveMs = now; _manualDirty = true;
                 } else if (_manualDirty && (now - _manualMoveMs >= 250)) {
                     _manualDirty = false; applyManualDeltaToMotors(_accumManualX, _accumManualZ); _accumManualX = _accumManualZ = 0.0f; syncActiveWcsToScales();
-                } else if (_zeroSyncPending && (now - _manualMoveMs >= 150)) { _zeroSyncPending = false; syncActiveWcsToScales(); }
+                }
             }
         }
 #endif
@@ -437,7 +437,7 @@ public:
                 if (sx) { _zeroTicksX = _accTicksX - (int64_t)llroundf(tx / _xRes); _lastWcoX = curWco(X_AXIS); }
         if (sz) { _zeroTicksZ = _accTicksZ - (int64_t)llroundf(tz / _zRes); if (Axes::_numberAxis > Z_AXIS) _lastWcoZ = curWco(Z_AXIS); }
         if (sx) { _wearX = _wearPending = 0.0f; saveWear(); }
-        publish(); _prevScaleX = getScaleMmX(); _prevScaleZ = getScaleMmZ(); _accumManualX = _accumManualZ = 0.0f; _manualDirty = false; _zeroSyncPending = false; _forceWcsSync = false; _refCheckNeeded = false;
+        publish(); _prevScaleX = getScaleMmX(); _prevScaleZ = getScaleMmZ(); _accumManualX = _accumManualZ = 0.0f; _manualDirty = false; _refCheckNeeded = false;
         log_info_to(o, "[ZERO] X=" << String(getScaleMmX(), 3).c_str() << " Z=" << String(getScaleMmZ(), 3).c_str()); return Error::Ok;
     }
     Error setSettleModeCmd(const char* v, AuthenticationLevel, Channel& o) {
