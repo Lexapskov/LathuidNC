@@ -255,7 +255,13 @@ public:
         if (sys.abort()) { _refCheckNeeded = true; _startActive = false; }
 #endif
     }
-    void onLineEnd(const float* targetMpos, AxisMask axisWords, uint8_t motionMode) {
+    float _blockFeed = 0.0f;  // G1 feed of the line being trimmed, 0 = none
+    // 70 % of the programmed feed, never faster than the approach feed from the DRO settings
+    float trimFeedFor(float limit) const {
+        return _blockFeed > 0.0f ? std::max(5.0f, std::min(0.7f * _blockFeed, limit)) : limit;
+    }
+    void onLineEnd(const float* targetMpos, AxisMask axisWords, uint8_t motionMode, float blockFeed) {
+        _blockFeed = blockFeed;
 #if defined(ESP32)
         if (sys.abort()) { _refCheckNeeded = true; _startActive = false; return; }
         if (_calibrating || _inLineTrim || (!_pcntX && !_pcntZ)) return;
@@ -286,7 +292,7 @@ public:
         float totalMX = 0.0f, totalMZ = 0.0f;
         uint32_t t0 = millis();
         if (m == Motion::Linear && hasX && hasZ) {
-            float trimFeed = std::min(_xApproachFeed, _zApproachFeed);
+            float trimFeed = trimFeedFor(std::min(_xApproachFeed, _zApproachFeed));
             for (int iter = 0; iter < _settleIters && (millis() - t0) < 2000; iter++) {
                 readCounters();
                 float errX = tgtWposX - getScaleMmX();
@@ -324,8 +330,8 @@ public:
                     delay(20);
                 }
             };
-            if (hasX) trimAxis(X_AXIS, tgtWposX, _xRes, _xApproachFeed, dirX, totalMX, [&]() { return getScaleMmX(); });
-            if (hasZ && !sys.abort()) trimAxis(Z_AXIS, tgtWposZ, _zRes, _zApproachFeed, dirZ, totalMZ, [&]() { return getScaleMmZ(); });
+            if (hasX) trimAxis(X_AXIS, tgtWposX, _xRes, trimFeedFor(_xApproachFeed), dirX, totalMX, [&]() { return getScaleMmX(); });
+            if (hasZ && !sys.abort()) trimAxis(Z_AXIS, tgtWposZ, _zRes, trimFeedFor(_zApproachFeed), dirZ, totalMZ, [&]() { return getScaleMmZ(); });
         }
 
         if (sys.abort()) {
@@ -521,5 +527,5 @@ void dro_poll() {
 // Counters only, for the pause loop: no offset or motor handling there
 void dro_read() { if (s_dro) s_dro->readCounters(); }
 void dro_on_line_start(const float* startMpos, const float* targetMpos, AxisMask axisWords, uint8_t motionMode) { if (s_dro) s_dro->onLineStart(startMpos, targetMpos, axisWords, motionMode); }
-void dro_on_line_end(const float* targetMpos, AxisMask axisWords, uint8_t motionMode) { if (s_dro) s_dro->onLineEnd(targetMpos, axisWords, motionMode); }
+void dro_on_line_end(const float* targetMpos, AxisMask axisWords, uint8_t motionMode, float blockFeed) { if (s_dro) s_dro->onLineEnd(targetMpos, axisWords, motionMode, blockFeed); }
 void dro_record_jog_dir(const float* startMpos, const float* targetMpos, AxisMask axisWords) { if (s_dro) s_dro->recordJogDir(startMpos, targetMpos, axisWords); }

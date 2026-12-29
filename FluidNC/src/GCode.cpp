@@ -2168,8 +2168,11 @@ Error gc_execute_line(const char* input_line, Channel& channel) {
             }
             if (!state_is(State::CheckMode) && gc_state.modal.motion != Motion::ProbeToward && gc_state.modal.motion != Motion::ProbeTowardNoError &&
                 gc_state.modal.motion != Motion::ProbeAway && gc_state.modal.motion != Motion::ProbeAwayNoError) {
-                extern void dro_on_line_end(const float* targetMpos, AxisMask axisWords, uint8_t motionMode);
-                dro_on_line_end(gc_block.values.xyz, axis_words, static_cast<uint8_t>(gc_state.modal.motion));
+                extern void dro_on_line_end(const float* targetMpos, AxisMask axisWords, uint8_t motionMode, float blockFeed);
+                // G0 and G93 have no mm/min feed: the approach feed is used as is
+                bool  hasFeed   = gc_state.modal.motion == Motion::Linear && gc_state.modal.feed_rate != FeedRate::InverseTime;
+                float blockFeed = hasFeed ? gc_state.feed_rate : 0.0f;
+                dro_on_line_end(gc_block.values.xyz, axis_words, static_cast<uint8_t>(gc_state.modal.motion), blockFeed);
             }
         }
     }
