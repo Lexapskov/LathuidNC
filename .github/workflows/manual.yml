@@ -47,7 +47,7 @@ jobs:
       run: |
         TAG="${{ github.event.inputs.tag }}"
         if [ -z "$TAG" ]; then
-          TAG="v4.1.2-auto.${{ github.run_number }}"
+          TAG="v4.2-lexapskov.${{ github.run_number }}"
         fi
         echo "TAG=$TAG" >> $GITHUB_OUTPUT
         git config user.email "action@github.com"
